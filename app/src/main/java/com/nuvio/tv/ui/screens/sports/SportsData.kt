@@ -39,7 +39,12 @@ data class GameCard(
     val state: GameState,
     val statusText: String,
     val startTime: String?,
-    val detailsUrl: String? = null
+    val detailsUrl: String? = null,
+    val homeLogo: String? = null,   // team logo, or fighter photo for UFC
+    val awayLogo: String? = null,
+    val homeColor: Long? = null,    // team color as 0xFFRRGGBB
+    val awayColor: Long? = null,
+    val eventImage: String? = null  // fight-card artwork (boxing)
 ) {
     val title: String get() = if (away.isBlank()) home else "$away at $home"
     val key: String get() = "${sport.name}:$id"
@@ -152,10 +157,33 @@ class SportsScoresSource(
                     state = state,
                     statusText = type?.str("shortDetail").orEmpty(),
                     startTime = comp.str("date") ?: event.str("date"),
-                    detailsUrl = eventLink
+                    detailsUrl = eventLink,
+                    homeLogo = home.competitorImage(),
+                    awayLogo = away.competitorImage(),
+                    homeColor = home.competitorColor(),
+                    awayColor = away.competitorColor()
                 )
             }
         }
+    }
+
+    /** Team logo, or a fighter's headshot (falling back to their country flag). */
+    private fun JsonObject.competitorImage(): String? {
+        val team = this["team"] as? JsonObject
+        team?.str("logo")?.let { return it }
+        ((team?.get("logos") as? JsonArray)?.firstOrNull() as? JsonObject)?.str("href")?.let { return it }
+        val athlete = this["athlete"] as? JsonObject ?: return null
+        (athlete["headshot"] as? JsonObject)?.str("href")?.let { return it }
+        athlete.str("headshot")?.let { return it }
+        return (athlete["flag"] as? JsonObject)?.str("href")
+    }
+
+    /** ESPN gives team colors as hex like "97233f". */
+    private fun JsonObject.competitorColor(): Long? {
+        val team = this["team"] as? JsonObject ?: return null
+        val hex = (team.str("color") ?: team.str("alternateColor"))
+            ?.removePrefix("#")?.takeIf { it.length == 6 } ?: return null
+        return hex.toLongOrNull(16)?.let { 0xFF000000L or it }
     }
 
     private fun JsonObject.competitorName(): String =
@@ -182,7 +210,8 @@ class SportsScoresSource(
                 state = if (e.str("strStatus")?.contains("Finished", ignoreCase = true) == true)
                     GameState.FINAL else GameState.UPCOMING,
                 statusText = listOfNotNull(e.str("dateEvent"), e.str("strTime")).joinToString(" "),
-                startTime = e.str("strTimestamp")
+                startTime = e.str("strTimestamp"),
+                eventImage = e.str("strThumb") ?: e.str("strPoster")
             )
         }
     }

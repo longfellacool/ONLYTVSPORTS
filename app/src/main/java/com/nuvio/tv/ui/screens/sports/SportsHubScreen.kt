@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +46,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -59,9 +62,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.material3.Border
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Card
+import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
@@ -134,11 +139,23 @@ fun SportsHubScreen(
                 val options = listOf<Sport?>(null) + Sport.entries
                 items(options, key = { it?.name ?: "ALL" }) { sport ->
                     val selected = sport == state.selectedSport
+                    val accent = SportsAccent.of(sport)
                     Button(
                         onClick = { viewModel.selectSport(sport) },
-                        colors = chipColors(selected),
+                        colors = ButtonDefaults.colors(
+                            containerColor = if (selected) accent else NuvioTheme.colors.BackgroundCard,
+                            contentColor = Color.White,
+                            focusedContainerColor = if (selected) accent else Color.White,
+                            focusedContentColor = if (selected) Color.White else Color(0xFF111111)
+                        ),
                         modifier = if (sport == null) Modifier.focusRequester(firstFocus) else Modifier
-                    ) { Text(sport?.label ?: "All") }
+                    ) {
+                        if (!selected) {
+                            Box(Modifier.size(10.dp).clip(CircleShape).background(accent))
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(sport?.label ?: "All", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -150,6 +167,7 @@ fun SportsHubScreen(
                 item {
                     GameRow(
                         title = "Live Now",
+                        accent = Color(0xFFE53935),
                         games = state.liveNow,
                         emptyText = "Nothing live right now",
                         isFavorite = { state.isFavorite(it) },
@@ -160,6 +178,7 @@ fun SportsHubScreen(
                 if (state.myTeams.isNotEmpty()) item {
                     GameRow(
                         title = "My Teams",
+                        accent = Color(0xFFFFB300),
                         games = state.myTeams,
                         emptyText = "",
                         isFavorite = { state.isFavorite(it) },
@@ -170,6 +189,7 @@ fun SportsHubScreen(
                 item {
                     GameRow(
                         title = "Coming Up",
+                        accent = SportsAccent.of(state.selectedSport),
                         games = state.schedule,
                         emptyText = "No upcoming games",
                         isFavorite = { state.isFavorite(it) },
@@ -180,6 +200,7 @@ fun SportsHubScreen(
                 if (state.finals.isNotEmpty()) item {
                     GameRow(
                         title = "Final Scores",
+                        accent = Color(0xFF78909C),
                         games = state.finals,
                         emptyText = "",
                         isFavorite = { state.isFavorite(it) },
@@ -191,7 +212,7 @@ fun SportsHubScreen(
         }
 
         item {
-            Section("Highlights") {
+            Section("Highlights", accent = SportsAccent.of(state.selectedSport)) {
                 if (state.visibleHighlights.isEmpty()) {
                     Note("No highlights yet")
                 } else {
@@ -245,15 +266,27 @@ fun SportsHubScreen(
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
+private fun Section(title: String, accent: Color = SportsAccent.ALL, content: @Composable () -> Unit) {
     Column {
-        Text(
-            text = title,
-            color = NuvioTheme.colors.TextPrimary,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 48.dp, bottom = 12.dp)
-        )
+        Row(
+            modifier = Modifier.padding(start = 48.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .width(5.dp)
+                    .height(24.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(accent)
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = title,
+                color = NuvioTheme.colors.TextPrimary,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
         content()
     }
 }
@@ -271,13 +304,14 @@ private fun Note(text: String) {
 @Composable
 private fun GameRow(
     title: String,
+    accent: Color = SportsAccent.ALL,
     games: List<GameCard>,
     emptyText: String,
     isFavorite: (GameCard) -> Boolean,
     onOpen: (GameCard) -> Unit,
     onToggleFavorite: (GameCard) -> Unit
 ) {
-    Section(title) {
+    Section(title, accent) {
         if (games.isEmpty()) {
             Note(emptyText)
         } else {
@@ -306,65 +340,165 @@ private fun GameTile(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
+    val accent = SportsAccent.of(game.sport)
+    // Away team's color on the left fading into the home team's color on the right.
+    val left = game.awayColor?.let { Color(it) } ?: accent
+    val right = game.homeColor?.let { Color(it) } ?: accent.copy(alpha = 0.7f)
+    val shape = RoundedCornerShape(18.dp)
+
     Card(
         onClick = onClick,
         onLongClick = onLongClick,
-        modifier = Modifier.width(280.dp)
+        modifier = Modifier.width(340.dp).height(184.dp),
+        shape = CardDefaults.shape(shape = shape),
+        border = CardDefaults.border(
+            focusedBorder = Border(border = BorderStroke(3.dp, Color.White), shape = shape)
+        ),
+        colors = CardDefaults.colors(containerColor = NuvioTheme.colors.BackgroundCard)
     ) {
-        Column(
-            modifier = Modifier
-                .background(NuvioTheme.colors.BackgroundCard)
-                .padding(16.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (game.state == GameState.LIVE) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFE53935)))
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(
-                    text = buildString {
-                        if (game.state == GameState.LIVE) append("LIVE · ")
-                        append(game.sport.label)
-                        if (favorite) append(" · ★")
-                    },
-                    color = NuvioTheme.colors.TextSecondary,
-                    fontSize = 13.sp,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = game.statusText,
-                    color = NuvioTheme.colors.TextSecondary,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+        Box(Modifier.fillMaxSize()) {
+            // Team-color background, darkened so white text stays readable.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Brush.horizontalGradient(listOf(left.darken(0.35f), right.darken(0.35f))))
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.05f), Color.Black.copy(alpha = 0.55f)))
+                    )
+            )
+            game.eventImage?.let { art ->
+                AsyncImage(
+                    model = art,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.35f,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
-            Spacer(Modifier.height(12.dp))
-            if (game.away.isNotBlank()) ScoreLine(game.away, game.awayScore)
-            ScoreLine(game.home, game.homeScore)
+
+            Column(Modifier.fillMaxSize().padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Pill(text = game.sport.label, background = accent)
+                    if (game.state == GameState.LIVE) {
+                        Spacer(Modifier.width(6.dp))
+                        Pill(text = "● LIVE", background = Color(0xFFE53935))
+                    }
+                    if (favorite) {
+                        Spacer(Modifier.width(6.dp))
+                        Text("★", color = Color(0xFFFFD54F), fontSize = 18.sp)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = game.statusText,
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                val awayWins = game.isWinner(game.awayScore, game.homeScore)
+                val homeWins = game.isWinner(game.homeScore, game.awayScore)
+                if (game.away.isNotBlank()) {
+                    TeamLine(game.away, game.awayLogo, game.awayScore, dim = homeWins)
+                    Spacer(Modifier.height(8.dp))
+                }
+                TeamLine(game.home, game.homeLogo, game.homeScore, dim = awayWins)
+            }
         }
     }
 }
 
 @Composable
-private fun ScoreLine(name: String, score: String?) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun TeamLine(name: String, logo: String?, score: String?, dim: Boolean) {
+    val textColor = if (dim) Color.White.copy(alpha = 0.6f) else Color.White
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // White disc so dark logos still show up on dark team colors.
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.92f)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (logo != null) {
+                AsyncImage(
+                    model = logo,
+                    contentDescription = name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(32.dp)
+                )
+            } else {
+                Text(
+                    text = name.initials(),
+                    color = Color(0xFF222222),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
         Text(
             text = name,
-            color = NuvioTheme.colors.TextPrimary,
-            fontSize = 17.sp,
+            color = textColor,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
         Text(
             text = score.orEmpty(),
-            color = NuvioTheme.colors.TextPrimary,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Bold
+            color = textColor,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Black
         )
     }
 }
+
+@Composable
+private fun Pill(text: String, background: Color) {
+    Text(
+        text = text,
+        color = Color.White,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(background)
+            .padding(horizontal = 10.dp, vertical = 3.dp)
+    )
+}
+
+/** Accent colors per sport, used for chips, section bars and fallbacks. */
+private object SportsAccent {
+    val ALL = Color(0xFF7C4DFF)
+    fun of(sport: Sport?): Color = when (sport) {
+        null -> ALL
+        Sport.NFL -> Color(0xFF1E5BC6)
+        Sport.MLB -> Color(0xFFD50032)
+        Sport.NBA -> Color(0xFFF2711C)
+        Sport.UFC -> Color(0xFFC62828)
+        Sport.BOXING -> Color(0xFFC9A227)
+    }
+}
+
+private fun Color.darken(amount: Float): Color = lerp(this, Color.Black, amount)
+
+private fun GameCard.isWinner(mine: String?, theirs: String?): Boolean {
+    if (state != GameState.FINAL) return false
+    val a = mine?.toIntOrNull() ?: return false
+    val b = theirs?.toIntOrNull() ?: return false
+    return a > b
+}
+
+private fun String.initials(): String =
+    split(" ").filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
