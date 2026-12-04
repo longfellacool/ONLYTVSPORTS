@@ -41,17 +41,17 @@ data class SportsHubUiState(
     private val visibleGames: List<GameCard>
         get() = if (selectedSport == null) games else games.filter { it.sport == selectedSport }
 
-    private fun GameCard.isFavorite() = home in favoriteTeams || away in favoriteTeams
+    private fun GameCard.pinned() = home in favoriteTeams || away in favoriteTeams
 
     val liveNow: List<GameCard>
-        get() = visibleGames.filter { it.state == GameState.LIVE }.sortedByDescending { it.isFavorite() }
+        get() = visibleGames.filter { it.state == GameState.LIVE }.sortedByDescending { it.pinned() }
 
     val myTeams: List<GameCard>
-        get() = visibleGames.filter { it.isFavorite() && it.state != GameState.FINAL }
+        get() = visibleGames.filter { it.pinned() && it.state != GameState.FINAL }
 
     val schedule: List<GameCard>
         get() = visibleGames.filter { it.state == GameState.UPCOMING }
-            .sortedWith(compareByDescending<GameCard> { it.isFavorite() }.thenBy { it.startTime })
+            .sortedWith(compareByDescending<GameCard> { it.pinned() }.thenBy { it.startTime })
 
     val finals: List<GameCard>
         get() = visibleGames.filter { it.state == GameState.FINAL }
@@ -59,7 +59,7 @@ data class SportsHubUiState(
     val visibleHighlights: List<Highlight>
         get() = highlights.filter { selectedSport == null || it.sport == selectedSport }.take(20)
 
-    fun isFavorite(game: GameCard) = game.isFavorite()
+    fun isFavorite(game: GameCard) = game.pinned()
 }
 
 @HiltViewModel
