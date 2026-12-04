@@ -139,8 +139,9 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1084
-        versionName = "1.2.0-beta.5"
+        // Sports Hub: CI passes a rising build number so every release is an OTA update.
+        versionCode = providers.gradleProperty("sportsHubVersionCode").orNull?.toIntOrNull() ?: 1084
+        versionName = providers.gradleProperty("sportsHubVersionName").orNull ?: "1.2.0-beta.5"
 
         buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
         buildConfigField("String", "INTRODB_API_URL", "\"${localProperties.getProperty("INTRODB_API_URL", "")}\"")
@@ -180,8 +181,9 @@ android {
         buildConfigField("String", "SENTRY_DSN", buildConfigString(sentryDsn))
 
         // In-app updater (GitHub Releases)
-        buildConfigField("String", "GITHUB_OWNER", "\"NuvioMedia\"")
-        buildConfigField("String", "GITHUB_REPO", "\"NuvioTV\"")
+        // Sports Hub: check this fork's releases for updates.
+        buildConfigField("String", "GITHUB_OWNER", "\"longfellacool\"")
+        buildConfigField("String", "GITHUB_REPO", "\"ONLYTVSPORTS\"")
     }
 
     flavorDimensions += "distribution"
