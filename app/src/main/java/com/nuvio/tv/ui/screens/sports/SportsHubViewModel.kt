@@ -1,0 +1,198 @@
+package com.nuvio.tv.ui.screens.sports
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.nuvio.tv.domain.repository.AddonRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import javax.inject.Inject
+
+data class WatchState(
+    val game: GameCard,
+    val searchingIptv: Boolean = true,
+    val iptvOptions: List<IptvOption> = emptyList(),
+    val searchingAddons: Boolean = true,
+    val addonMatch: AddonMatch? = null
+)
+
+data class SportsHubUiState(
+    val selectedSport: Sport? = null, // null = All
+    val games: List<GameCard> = emptyList(),
+    val highlights: List<Highlight> = emptyList(),
+    val favoriteTeams: Set<String> = emptySet(),
+    val isLoading: Boolean = true,
+    val error: String? = null,
+    val iptvLoggedIn: Boolean = false,
+    val iptvStatus: String? = null,
+    val iptvBusy: Boolean = false,
+    val watch: WatchState? = null
+) {
+    private val visibleGames: List<GameCard>
+        get() = if (selectedSport == null) games else games.filter { it.sport == selectedSport }
+
+    private fun GameCard.isFavorite() = home in favoriteTeams || away in favoriteTeams
+
+    val liveNow: List<GameCard>
+        get() = visibleGames.filter { it.state == GameState.LIVE }.sortedByDescending { it.isFavorite() }
+
+    val myTeams: List<GameCard>
+        get() = visibleGames.filter { it.isFavorite() && it.state != GameState.FINAL }
+
+    val schedule: List<GameCard>
+        get() = visibleGames.filter { it.state == GameState.UPCOMING }
+            .sortedWith(compareByDescending<GameCard> { it.isFavorite() }.thenBy { it.startTime })
+
+    val finals: List<GameCard>
+        get() = visibleGames.filter { it.state == GameState.FINAL }
+
+    val visibleHighlights: List<Highlight>
+        get() = highlights.filter { selectedSport == null || it.sport == selectedSport }.take(20)
+
+    fun isFavorite(game: GameCard) = game.isFavorite()
+}
+
+@HiltViewModel
+class SportsHubViewModel @Inject constructor(
+    @ApplicationContext context: Context,
+    okHttpClient: OkHttpClient,
+    addonRepository: AddonRepository
+) : ViewModel() {
+
+    private val store = SportsHubStore(context)
+    private val scores = SportsScoresSource(okHttpClient)
+    private val highlightsSource = SportsHighlightsSource(okHttpClient)
+    private val xtream = XtreamSource(okHttpClient)
+    private val addonMatcher = AddonGameMatcher(okHttpClient, addonRepository)
+
+    private val _uiState = MutableStateFlow(
+        SportsHubUiState(
+            favoriteTeams = store.loadFavorites(),
+            iptvLoggedIn = store.loadXtream() != null
+        )
+    )
+    val uiState: StateFlow<SportsHubUiState> = _uiState.asStateFlow()
+
+    private var pollJob: Job? = null
+    private var watchJob: Job? = null
+    private var highlightsLoaded = false
+
+    /** Called while the screen is visible; scores refresh every 30 seconds. */
+    fun startPolling() {
+        if (pollJob?.isActive == true) return
+        pollJob = viewModelScope.launch {
+            if (!highlightsLoaded) {
+                launch {
+                    val items = runCatching { highlightsSource.fetchAll() }.getOrDefault(emptyList())
+                    highlightsLoaded = items.isNotEmpty()
+                    _uiState.update { it.copy(highlights = items) }
+                }
+            }
+            while (isActive) {
+                runCatching { scores.fetchAll() }
+                    .onSuccess { games ->
+                        _uiState.update { it.copy(games = games, isLoading = false, error = null) }
+                    }
+                    .onFailure { e ->
+                        _uiState.update { it.copy(isLoading = false, error = e.message) }
+                    }
+                delay(30_000)
+            }
+        }
+    }
+
+    fun stopPolling() {
+        pollJob?.cancel()
+        pollJob = null
+    }
+
+    fun selectSport(sport: Sport?) = _uiState.update { it.copy(selectedSport = sport) }
+
+    /** Pins the home team, or unpins both teams if either is already pinned. */
+    fun toggleFavorite(game: GameCard) = _uiState.update { state ->
+        val favs = state.favoriteTeams.toMutableSet()
+        if (game.home in favs || game.away in favs) {
+            favs.remove(game.home); favs.remove(game.away)
+        } else {
+            favs.add(game.home)
+        }
+        store.saveFavorites(favs)
+        state.copy(favoriteTeams = favs)
+    }
+
+    // ---------------- Watch dialog ----------------
+
+    fun openWatch(game: GameCard) {
+        watchJob?.cancel()
+        _uiState.update { it.copy(watch = WatchState(game)) }
+        watchJob = viewModelScope.launch {
+            val iptv = async {
+                val login = store.loadXtream() ?: return@async emptyList<IptvOption>()
+                runCatching { xtream.findGame(login, game) }.getOrDefault(emptyList())
+            }
+            val addon = async { addonMatcher.find(game) }
+
+            val iptvResult = iptv.await()
+            _uiState.update { s ->
+                s.copy(watch = s.watch?.takeIf { it.game == game }
+                    ?.copy(searchingIptv = false, iptvOptions = iptvResult))
+            }
+            val addonResult = addon.await()
+            _uiState.update { s ->
+                s.copy(watch = s.watch?.takeIf { it.game == game }
+                    ?.copy(searchingAddons = false, addonMatch = addonResult))
+            }
+        }
+    }
+
+    fun closeWatch() {
+        watchJob?.cancel()
+        _uiState.update { it.copy(watch = null) }
+    }
+
+    // ---------------- IPTV login ----------------
+
+    fun savedLogin(): XtreamLogin? = store.loadXtream()
+
+    fun loginIptv(server: String, username: String, password: String) {
+        val login = XtreamLogin(server.trim(), username.trim(), password)
+        _uiState.update { it.copy(iptvBusy = true, iptvStatus = null) }
+        viewModelScope.launch {
+            val account = runCatching { xtream.login(login) }.getOrNull()
+            val status = when {
+                account == null -> "Couldn't log in. Check the server URL, username and password."
+                !account.active -> "Logged in, but the account says: ${account.status}."
+                else -> {
+                    store.saveXtream(login)
+                    xtream.clearCache()
+                    "Connected. Status: ${account.status}" +
+                        (account.maxConnections?.let { ", $it connection(s) allowed" } ?: "")
+                }
+            }
+            _uiState.update {
+                it.copy(iptvBusy = false, iptvStatus = status, iptvLoggedIn = store.loadXtream() != null)
+            }
+        }
+    }
+
+    fun logoutIptv() {
+        store.clearXtream()
+        xtream.clearCache()
+        _uiState.update { it.copy(iptvLoggedIn = false, iptvStatus = "Logged out.") }
+    }
+
+    fun clearIptvStatus() = _uiState.update { it.copy(iptvStatus = null) }
+
+    /** Call after installing or removing Stremio addons. */
+    fun refreshAddonMatches() = addonMatcher.clearCache()
+}

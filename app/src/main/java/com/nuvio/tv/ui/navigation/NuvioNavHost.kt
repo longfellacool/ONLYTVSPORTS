@@ -47,6 +47,7 @@ import com.nuvio.tv.ui.screens.home.HomeScreen
 import com.nuvio.tv.ui.screens.addon.AddonManagerScreen
 import com.nuvio.tv.ui.screens.addon.CatalogOrderScreen
 import com.nuvio.tv.ui.screens.calendar.CalendarScreen
+import com.nuvio.tv.ui.screens.sports.SportsHubScreen
 import com.nuvio.tv.ui.screens.library.LibraryScreen
 import com.nuvio.tv.ui.screens.player.PlayerExitReason
 import com.nuvio.tv.ui.screens.player.PlayerScreen
@@ -1305,6 +1306,37 @@ private fun PlaybackNavHost(
                             itemType = info.contentType,
                             returnFocusSeason = info.season,
                             returnFocusEpisode = info.episode
+                        )
+                    )
+                }
+            )
+        }
+
+        rootComposable(Screen.SportsHub.route) {
+            SportsHubScreen(
+                showBuiltInHeader = !hideBuiltInHeaders,
+                onPlayUrl = { url, title, channelName ->
+                    navController.navigate(
+                        Screen.Player.createRoute(
+                            streamUrl = url,
+                            title = title,
+                            streamName = channelName,
+                            contentType = "tv",
+                            contentName = title,
+                            addonName = "My IPTV",
+                            streamDescription = channelName
+                        )
+                    )
+                },
+                onOpenAddonStreams = { videoId, contentType, title ->
+                    navController.navigate(
+                        Screen.Stream.createRoute(
+                            videoId = videoId,
+                            contentType = contentType,
+                            title = title,
+                            contentId = videoId,
+                            contentName = title,
+                            manualSelection = true
                         )
                     )
                 }
