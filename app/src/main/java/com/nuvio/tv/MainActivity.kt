@@ -768,6 +768,9 @@ open class MainActivity : ComponentActivity() {
                     if (!surfaceContentReady) {
                         // Still loading auth state; nothing to show yet.
                     } else if (
+                        // Sports Hub: skip the Nuvio account QR sign-in when this build has no
+                        // account server configured (it can only fail without one).
+                        BuildConfig.SUPABASE_URL.isNotBlank() &&
                         hasSeenAuthQrOnFirstLaunch == false &&
                         authState !is AuthState.FullAccount &&
                         !onboardingCompletedThisSession
