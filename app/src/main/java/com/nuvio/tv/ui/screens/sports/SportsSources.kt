@@ -49,6 +49,15 @@ class SportsHubStore(context: Context) {
             .apply()
     }
 
+    /** Channel names you've picked before, newest first; shown as "Your usual". */
+    fun loadUsualChannels(): List<String> =
+        prefs.getString("usual_channels", null)?.split("\u001F")?.filter { it.isNotBlank() }.orEmpty()
+
+    fun rememberChannel(name: String) {
+        val list = (listOf(name) + loadUsualChannels().filter { it != name }).take(15)
+        prefs.edit().putString("usual_channels", list.joinToString("\u001F")).apply()
+    }
+
     fun clearXtream() {
         prefs.edit().remove("xt_server").remove("xt_user").remove("xt_pass").apply()
     }
@@ -75,11 +84,25 @@ data class XtreamAccount(
 data class XtreamChannel(
     val streamId: Int,
     val name: String,
-    val categoryName: String?
+    val categoryName: String?,
+    val icon: String?
 )
 
+/** Why a channel is believed to be showing the game, strongest first. */
+enum class MatchReason { GAME_NAME, GUIDE, BROADCASTER }
+
 /** A channel from the IPTV subscription that is showing the game. */
-data class IptvOption(val channelName: String, val category: String?, val url: String)
+data class IptvOption(
+    val streamId: Int,
+    val channelName: String,
+    val category: String?,
+    val logo: String?,
+    val url: String,
+    val reason: MatchReason,
+    val nowPlaying: String? = null,  // what the guide says is on now
+    val network: String? = null,     // the broadcaster it matched, e.g. "ESPN"
+    val usual: Boolean = false       // a channel you've picked before
+)
 
 class XtreamSource(private val client: OkHttpClient) {
 
@@ -122,60 +145,121 @@ class XtreamSource(private val client: OkHttpClient) {
             .mapNotNull { it as? JsonObject }
             .mapNotNull { o ->
                 val id = o.str("stream_id")?.toIntOrNull() ?: return@mapNotNull null
-                XtreamChannel(id, o.str("name") ?: "Channel $id", o.str("category_id")?.let { categories[it] })
+                XtreamChannel(
+                    streamId = id,
+                    name = o.str("name") ?: "Channel $id",
+                    categoryName = o.str("category_id")?.let { categories[it] },
+                    icon = o.str("stream_icon")?.takeIf { it.startsWith("http") }
+                )
             }
         cachedFor = login
         cachedChannels = streams
         return streams
     }
 
+    /** Titles (and descriptions) of what's on now and next, from the channel's guide. */
     private suspend fun nowAndNext(login: XtreamLogin, streamId: Int): List<String> {
-        val root = client.getJson(api(login, "get_short_epg", "&stream_id=$streamId&limit=3")) as? JsonObject
+        val root = client.getJson(api(login, "get_short_epg", "&stream_id=$streamId&limit=2")) as? JsonObject
             ?: return emptyList()
         return (root["epg_listings"] as? JsonArray).orEmpty().mapNotNull { el ->
-            (el as? JsonObject)?.str("title")?.let { title ->
-                runCatching { String(Base64.decode(title, Base64.DEFAULT)) }.getOrDefault(title)
-            }
+            val o = el as? JsonObject ?: return@mapNotNull null
+            listOfNotNull(o.str("title"), o.str("description"))
+                .joinToString(" — ") { decode(it) }
+                .takeIf { it.isNotBlank() }
         }
     }
 
-    /** Channels in the subscription that are showing this game, by name or by guide (EPG). */
-    suspend fun findGame(login: XtreamLogin, game: GameCard, maxGuideChecks: Int = 40): List<IptvOption> =
-        coroutineScope {
-            val account = (if (cachedFor == login) cachedAccount else null)
-                ?: this@XtreamSource.login(login)?.also { cachedAccount = it }
-                ?: return@coroutineScope emptyList()
-            if (!account.active) return@coroutineScope emptyList()
+    private fun decode(value: String): String =
+        runCatching { String(Base64.decode(value, Base64.DEFAULT)) }.getOrDefault(value)
 
-            val teams = listOf(game.home, game.away).filter { it.isNotBlank() }.map { it.teamNickname() }
-            if (teams.isEmpty()) return@coroutineScope emptyList()
-            val sportsChannels = channels(login).filter { it.looksLikeSports(game.sport) }
+    /**
+     * Channels in the subscription that are showing this game:
+     *  1. channels named after the game ("NBA 01: Lakers vs Suns"),
+     *  2. channels whose guide says the game is on,
+     *  3. channels for the networks ESPN lists as broadcasting it.
+     * A broadcaster channel whose guide clearly shows something else while the game
+     * is live is left out, so the list only has channels that are carrying it.
+     */
+    suspend fun findGame(
+        login: XtreamLogin,
+        game: GameCard,
+        usualChannels: Set<String> = emptySet()
+    ): List<IptvOption> = coroutineScope {
+        val account = (if (cachedFor == login) cachedAccount else null)
+            ?: this@XtreamSource.login(login)?.also { cachedAccount = it }
+            ?: return@coroutineScope emptyList()
+        if (!account.active) return@coroutineScope emptyList()
 
-            // 1) Event channels often name the game, like "NBA 01: Lakers vs Suns".
-            val byName = sportsChannels.filter { ch -> teams.all { ch.name.contains(it, ignoreCase = true) } }
+        val teams = listOf(game.home, game.away).filter { it.isNotBlank() }.map { it.teamNickname() }
+        if (teams.isEmpty()) return@coroutineScope emptyList()
+        fun mentionsGame(text: String) = teams.all { text.contains(it, ignoreCase = true) }
 
-            // 2) Otherwise check what's on now in the guide.
-            val byGuide = if (byName.isNotEmpty()) emptyList() else {
-                val gate = Semaphore(6) // don't hammer the provider
-                sportsChannels.take(maxGuideChecks).map { ch ->
-                    async {
-                        gate.withPermit {
-                            val titles = runCatching { nowAndNext(login, ch.streamId) }.getOrDefault(emptyList())
-                            ch.takeIf { titles.any { t -> teams.all { t.contains(it, ignoreCase = true) } } }
-                        }
-                    }
-                }.awaitAll().filterNotNull()
+        val all = channels(login)
+        val sportsChannels = all.filter { it.looksLikeSports(game.sport) }
+
+        // 1) Named after the game.
+        val byName = sportsChannels.filter { mentionsGame(it.name) }
+
+        // 3) Official broadcasters (checked against the guide below).
+        val byNetwork = linkedMapOf<Int, Pair<XtreamChannel, String>>()
+        for (network in game.broadcasts) {
+            all.filter { it.carriesNetwork(network) }
+                .sortedBy { it.networkRank() }
+                .take(6)
+                .forEach { ch -> byNetwork.putIfAbsent(ch.streamId, ch to network) }
+        }
+
+        // 2) Ask the guide about broadcaster channels first, then other sports channels.
+        val toCheck = (byNetwork.values.map { it.first } + sportsChannels)
+            .filter { ch -> byName.none { it.streamId == ch.streamId } }
+            .distinctBy { it.streamId }
+            .take(60)
+        val gate = Semaphore(8) // don't hammer the provider
+        val guide: Map<Int, List<String>> = toCheck.map { ch ->
+            async {
+                gate.withPermit {
+                    ch.streamId to runCatching { nowAndNext(login, ch.streamId) }.getOrDefault(emptyList())
+                }
             }
+        }.awaitAll().toMap()
 
-            val ext = if (account.outputFormats.isEmpty() || "m3u8" in account.outputFormats) "m3u8" else "ts"
-            (byName + byGuide).distinctBy { it.streamId }.map { ch ->
-                IptvOption(
-                    channelName = ch.name,
-                    category = ch.categoryName,
-                    url = "${login.base}/live/${encPath(login.username)}/${encPath(login.password)}/${ch.streamId}.$ext"
-                )
+        val ext = if (account.outputFormats.isEmpty() || "m3u8" in account.outputFormats) "m3u8" else "ts"
+        fun option(ch: XtreamChannel, reason: MatchReason, now: String?, network: String?) = IptvOption(
+            streamId = ch.streamId,
+            channelName = ch.name,
+            category = ch.categoryName,
+            logo = ch.icon,
+            url = "${login.base}/live/${encPath(login.username)}/${encPath(login.password)}/${ch.streamId}.$ext",
+            reason = reason,
+            nowPlaying = now,
+            network = network,
+            usual = ch.name in usualChannels
+        )
+
+        val results = mutableListOf<IptvOption>()
+        byName.forEach { results += option(it, MatchReason.GAME_NAME, null, null) }
+
+        toCheck.forEach { ch ->
+            val listings = guide[ch.streamId].orEmpty()
+            val gameListing = listings.firstOrNull { mentionsGame(it) }
+            val network = byNetwork[ch.streamId]?.second
+            when {
+                gameListing != null ->
+                    results += option(ch, MatchReason.GUIDE, gameListing.substringBefore(" — "), network)
+                network != null -> {
+                    // While the game is live, trust a guide that shows something else.
+                    val guideSaysOther = game.state == GameState.LIVE && listings.isNotEmpty()
+                    if (!guideSaysOther) {
+                        results += option(ch, MatchReason.BROADCASTER, listings.firstOrNull()?.substringBefore(" — "), network)
+                    }
+                }
             }
         }
+
+        results
+            .distinctBy { it.streamId }
+            .sortedWith(compareBy<IptvOption> { it.reason.ordinal }.thenByDescending { it.usual })
+    }
 
     private fun XtreamChannel.looksLikeSports(sport: Sport): Boolean {
         val text = "${categoryName.orEmpty()} $name".lowercase()
@@ -189,6 +273,29 @@ class XtreamSource(private val client: OkHttpClient) {
         }
         return (general + specific).any { it in text }
     }
+
+    /**
+     * True when the channel name contains the network as whole words, so "ESPN" matches
+     * "US: ESPN HD" but not "ESPN2", and "FOX" matches "FOX 10 Phoenix".
+     */
+    private fun XtreamChannel.carriesNetwork(network: String): Boolean {
+        val wanted = network.tokens()
+        if (wanted.isEmpty()) return false
+        val have = name.tokens()
+        return have.windowed(wanted.size).any { it == wanted }
+    }
+
+    /** Prefer US and HD feeds when a network has many channels. */
+    private fun XtreamChannel.networkRank(): Int {
+        val t = "${categoryName.orEmpty()} $name".lowercase()
+        var rank = 2
+        if ("us" in name.tokens().map { it.lowercase() } || "usa" in t) rank -= 1
+        if ("hd" in t || "fhd" in t) rank -= 1
+        return rank
+    }
+
+    private fun String.tokens(): List<String> =
+        uppercase().split(Regex("[^A-Z0-9+]+")).filter { it.isNotEmpty() }
 }
 
 // ---------------------------------------------------------------------------

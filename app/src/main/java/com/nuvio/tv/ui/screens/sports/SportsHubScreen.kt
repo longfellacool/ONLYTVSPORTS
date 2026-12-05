@@ -237,6 +237,7 @@ fun SportsHubScreen(
             iptvConnected = state.iptvLoggedIn,
             onDismiss = viewModel::closeWatch,
             onPlayIptv = { option ->
+                viewModel.channelChosen(option)
                 viewModel.closeWatch()
                 onPlayUrl(option.url, watch.game.title, option.channelName)
             },
@@ -244,7 +245,12 @@ fun SportsHubScreen(
                 viewModel.closeWatch()
                 onOpenAddonStreams(match.videoId, match.contentType, watch.game.title)
             },
-            onOpenGamePage = { url -> context.openUrl(url) }
+            onOpenGamePage = { url -> context.openUrl(url) },
+            onConnectIptv = {
+                viewModel.closeWatch()
+                viewModel.clearIptvStatus()
+                showIptvSettings = true
+            }
         )
     }
 
@@ -547,57 +553,158 @@ private fun WatchDialog(
     onDismiss: () -> Unit,
     onPlayIptv: (IptvOption) -> Unit,
     onOpenAddon: (AddonMatch) -> Unit,
-    onOpenGamePage: (String) -> Unit
+    onOpenGamePage: (String) -> Unit,
+    onConnectIptv: () -> Unit
 ) {
     val game = watch.game
+    val firstRow = remember { FocusRequester() }
+    val subtitle = buildString {
+        append(game.sport.label)
+        if (game.statusText.isNotBlank()) append(" · ").append(game.statusText)
+        if (game.broadcasts.isNotEmpty()) append(" · On ").append(game.broadcasts.take(3).joinToString(", "))
+    }
+
     NuvioDialog(
         onDismiss = onDismiss,
-        title = game.title,
-        subtitle = "${game.sport.label} · ${game.statusText}",
-        width = 620.dp
+        title = "Choose a channel: ${game.title}",
+        subtitle = subtitle,
+        width = 680.dp
     ) {
+        val options = watch.iptvOptions
+        val addon = watch.addonMatch
+        val nothingFound = !watch.searchingIptv && options.isEmpty() &&
+            !watch.searchingAddons && addon == null
+
+        LaunchedEffect(watch.searchingIptv, options.size, addon) {
+            if (options.isNotEmpty() || addon != null) runCatching { firstRow.requestFocus() }
+        }
+
         Column(
-            modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+            modifier = Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // IPTV channels
-            Text("My IPTV", color = NuvioTheme.colors.TextSecondary, fontSize = 14.sp)
             when {
-                !iptvConnected -> DialogNote("Not connected. Use \"Connect my IPTV\" at the top of Sports.")
-                watch.searchingIptv -> DialogNote("Looking through your channels…")
-                watch.iptvOptions.isEmpty() -> DialogNote("No channel found for this game.")
-                else -> watch.iptvOptions.forEach { option ->
-                    Button(onClick = { onPlayIptv(option) }, modifier = Modifier.fillMaxWidth()) {
-                        Column {
-                            Text(option.channelName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            option.category?.let { Text(it, fontSize = 12.sp) }
-                        }
+                !iptvConnected -> {
+                    DialogNote("Connect your IPTV subscription to see the channels showing this game.")
+                    Button(onClick = onConnectIptv, modifier = Modifier.focusRequester(firstRow)) {
+                        Text("Connect my IPTV")
+                    }
+                }
+                watch.searchingIptv -> DialogNote("Finding the channels showing this game…")
+                options.isEmpty() && !nothingFound -> Unit
+                options.isEmpty() -> DialogNote("No channel in your lineup is showing this game right now.")
+                else -> options.forEachIndexed { index, option ->
+                    ChannelRow(
+                        option = option,
+                        onClick = { onPlayIptv(option) },
+                        modifier = if (index == 0) Modifier.focusRequester(firstRow) else Modifier
+                    )
+                }
+            }
+
+            // Extra sources from Stremio addons, only when one actually has this game.
+            if (addon != null) {
+                ChannelRow(
+                    title = "More sources: ${addon.itemName}",
+                    detail = "From your addon ${addon.addonName}",
+                    logo = null,
+                    badge = "Addon",
+                    badgeColor = SportsAccent.ALL,
+                    onClick = { onOpenAddon(addon) },
+                    modifier = if (options.isEmpty() && iptvConnected) Modifier.focusRequester(firstRow) else Modifier
+                )
+            }
+
+            if (nothingFound && iptvConnected) {
+                game.detailsUrl?.let { url ->
+                    Button(onClick = { onOpenGamePage(url) }, modifier = Modifier.focusRequester(firstRow)) {
+                        Text("Open game page")
                     }
                 }
             }
+        }
+    }
+}
 
-            Spacer(Modifier.height(6.dp))
+@Composable
+private fun ChannelRow(option: IptvOption, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val detail = when {
+        option.nowPlaying != null -> "Now: ${option.nowPlaying}"
+        option.reason == MatchReason.GAME_NAME -> "Game channel"
+        option.network != null -> "Official broadcaster (${option.network})"
+        else -> option.category.orEmpty()
+    }
+    val (badge, color) = when (option.reason) {
+        MatchReason.GAME_NAME -> "Game channel" to Color(0xFF2E7D32)
+        MatchReason.GUIDE -> "On now" to Color(0xFFE53935)
+        MatchReason.BROADCASTER -> (option.network ?: "Broadcaster") to Color(0xFF1E5BC6)
+    }
+    ChannelRow(
+        title = option.channelName,
+        detail = detail,
+        logo = option.logo,
+        badge = if (option.usual) "Your usual" else badge,
+        badgeColor = if (option.usual) Color(0xFFFFB300) else color,
+        onClick = onClick,
+        modifier = modifier
+    )
+}
 
-            // Stremio addons
-            Text("My addons", color = NuvioTheme.colors.TextSecondary, fontSize = 14.sp)
-            val match = watch.addonMatch
-            when {
-                watch.searchingAddons -> DialogNote("Searching your addons…")
-                match == null -> DialogNote("None of your addons list this game.")
-                else -> Button(onClick = { onOpenAddon(match) }, modifier = Modifier.fillMaxWidth()) {
-                    Column {
-                        Text("Find streams: ${match.itemName}", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("from ${match.addonName}", fontSize = 12.sp)
-                    }
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun ChannelRow(
+    title: String,
+    detail: String,
+    logo: String?,
+    badge: String,
+    badgeColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Surface(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = NuvioTheme.colors.BackgroundCard,
+            contentColor = Color.White,
+            focusedContainerColor = Color.White,
+            focusedContentColor = Color(0xFF111111)
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 64.dp, height = 40.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF1C1C22)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (logo != null) {
+                    AsyncImage(
+                        model = logo,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().padding(4.dp)
+                    )
+                } else {
+                    Text("TV", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
-
-            game.detailsUrl?.let { url ->
-                Spacer(Modifier.height(6.dp))
-                Button(onClick = { onOpenGamePage(url) }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Open game page")
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (detail.isNotBlank()) {
+                    Text(detail, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+            Spacer(Modifier.width(10.dp))
+            Pill(text = badge, background = badgeColor)
         }
     }
 }

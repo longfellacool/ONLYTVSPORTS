@@ -138,7 +138,8 @@ class SportsHubViewModel @Inject constructor(
         watchJob = viewModelScope.launch {
             val iptv = async {
                 val login = store.loadXtream() ?: return@async emptyList<IptvOption>()
-                runCatching { xtream.findGame(login, game) }.getOrDefault(emptyList())
+                val usual = store.loadUsualChannels().toSet()
+                runCatching { xtream.findGame(login, game, usual) }.getOrDefault(emptyList())
             }
             val addon = async { addonMatcher.find(game) }
 
@@ -154,6 +155,9 @@ class SportsHubViewModel @Inject constructor(
             }
         }
     }
+
+    /** Remembers the channel so it's listed first (as "Your usual") next time. */
+    fun channelChosen(option: IptvOption) = store.rememberChannel(option.channelName)
 
     fun closeWatch() {
         watchJob?.cancel()

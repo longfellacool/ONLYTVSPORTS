@@ -44,7 +44,8 @@ data class GameCard(
     val awayLogo: String? = null,
     val homeColor: Long? = null,    // team color as 0xFFRRGGBB
     val awayColor: Long? = null,
-    val eventImage: String? = null  // fight-card artwork (boxing)
+    val eventImage: String? = null, // fight-card artwork (boxing)
+    val broadcasts: List<String> = emptyList() // TV networks carrying it, e.g. "ESPN", "FOX"
 ) {
     val title: String get() = if (away.isBlank()) home else "$away at $home"
     val key: String get() = "${sport.name}:$id"
@@ -161,10 +162,28 @@ class SportsScoresSource(
                     homeLogo = home.competitorImage(),
                     awayLogo = away.competitorImage(),
                     homeColor = home.competitorColor(),
-                    awayColor = away.competitorColor()
+                    awayColor = away.competitorColor(),
+                    broadcasts = comp.broadcastNetworks()
                 )
             }
         }
+    }
+
+    /** TV networks ESPN lists for a game, from "broadcasts" and "geoBroadcasts". */
+    private fun JsonObject.broadcastNetworks(): List<String> {
+        val names = mutableListOf<String>()
+        (this["broadcasts"] as? JsonArray)?.forEach { b ->
+            ((b as? JsonObject)?.get("names") as? JsonArray)?.forEach { n ->
+                (n as? JsonPrimitive)?.contentOrNull?.let(names::add)
+            }
+        }
+        (this["geoBroadcasts"] as? JsonArray)?.forEach { g ->
+            val geo = g as? JsonObject ?: return@forEach
+            val type = ((geo["type"] as? JsonObject)?.str("shortName")).orEmpty()
+            if (type.isNotEmpty() && !type.equals("TV", ignoreCase = true)) return@forEach // skip radio/streaming-only
+            (geo["media"] as? JsonObject)?.str("shortName")?.let(names::add)
+        }
+        return names.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
     }
 
     /** Team logo, or a fighter's headshot (falling back to their country flag). */
