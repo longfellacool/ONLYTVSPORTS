@@ -216,7 +216,7 @@ private fun PlaybackNavHost(
             ExperienceModeSelectionScreen(
                 onContinue = { mode ->
                     val destination = if (mode == ExperienceMode.ESSENTIAL) {
-                        Screen.Home.route
+                        Screen.SportsHub.route
                     } else {
                         Screen.LayoutSelection.route
                     }
@@ -230,7 +230,7 @@ private fun PlaybackNavHost(
         composable(Screen.LayoutSelection.route) {
             LayoutSelectionScreen(
                 onContinue = {
-                    navController.navigate(Screen.Home.route) {
+                    navController.navigate(Screen.SportsHub.route) {
                         popUpTo(Screen.LayoutSelection.route) { inclusive = true }
                     }
                 }

@@ -7,6 +7,8 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +54,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -160,6 +163,15 @@ fun SportsHubScreen(
             }
         }
 
+        item {
+            LiveScoreboard(
+                games = state.scoreboardGames,
+                nextUp = state.nextUp,
+                scoreChanges = state.scoreChanges,
+                lastUpdatedMs = state.lastUpdatedMs
+            )
+        }
+
         when {
             state.isLoading && state.games.isEmpty() -> item { Note("Loading scores…") }
             state.error != null && state.games.isEmpty() -> item { Note("Couldn't load scores. Trying again shortly.") }
@@ -172,7 +184,8 @@ fun SportsHubScreen(
                         emptyText = "Nothing live right now",
                         isFavorite = { state.isFavorite(it) },
                         onOpen = viewModel::openWatch,
-                        onToggleFavorite = viewModel::toggleFavorite
+                        onToggleFavorite = viewModel::toggleFavorite,
+                        scoreChanges = state.scoreChanges
                     )
                 }
                 if (state.myTeams.isNotEmpty()) item {
@@ -183,7 +196,8 @@ fun SportsHubScreen(
                         emptyText = "",
                         isFavorite = { state.isFavorite(it) },
                         onOpen = viewModel::openWatch,
-                        onToggleFavorite = viewModel::toggleFavorite
+                        onToggleFavorite = viewModel::toggleFavorite,
+                        scoreChanges = state.scoreChanges
                     )
                 }
                 item {
@@ -194,7 +208,8 @@ fun SportsHubScreen(
                         emptyText = "No upcoming games",
                         isFavorite = { state.isFavorite(it) },
                         onOpen = viewModel::openWatch,
-                        onToggleFavorite = viewModel::toggleFavorite
+                        onToggleFavorite = viewModel::toggleFavorite,
+                        scoreChanges = state.scoreChanges
                     )
                 }
                 if (state.finals.isNotEmpty()) item {
@@ -205,25 +220,9 @@ fun SportsHubScreen(
                         emptyText = "",
                         isFavorite = { state.isFavorite(it) },
                         onOpen = viewModel::openWatch,
-                        onToggleFavorite = viewModel::toggleFavorite
+                        onToggleFavorite = viewModel::toggleFavorite,
+                        scoreChanges = state.scoreChanges
                     )
-                }
-            }
-        }
-
-        item {
-            Section("Highlights", accent = SportsAccent.of(state.selectedSport)) {
-                if (state.visibleHighlights.isEmpty()) {
-                    Note("No highlights yet")
-                } else {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 48.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        items(state.visibleHighlights, key = { it.videoId }) { h ->
-                            HighlightCard(h) { context.openUrl(h.watchUrl) }
-                        }
-                    }
                 }
             }
         }
@@ -315,7 +314,8 @@ private fun GameRow(
     emptyText: String,
     isFavorite: (GameCard) -> Boolean,
     onOpen: (GameCard) -> Unit,
-    onToggleFavorite: (GameCard) -> Unit
+    onToggleFavorite: (GameCard) -> Unit,
+    scoreChanges: Set<String> = emptySet()
 ) {
     Section(title, accent) {
         if (games.isEmpty()) {
@@ -329,6 +329,7 @@ private fun GameRow(
                     GameTile(
                         game = game,
                         favorite = isFavorite(game),
+                        justScored = game.key in scoreChanges,
                         onClick = { onOpen(game) },
                         onLongClick = { onToggleFavorite(game) }
                     )
@@ -343,6 +344,7 @@ private fun GameRow(
 private fun GameTile(
     game: GameCard,
     favorite: Boolean,
+    justScored: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -388,7 +390,7 @@ private fun GameTile(
 
             Column(Modifier.fillMaxSize().padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Pill(text = game.sport.label, background = accent)
+                    Pill(text = game.league ?: game.sport.label, background = accent)
                     if (game.state == GameState.LIVE) {
                         Spacer(Modifier.width(6.dp))
                         Pill(text = "● LIVE", background = Color(0xFFE53935))
@@ -410,6 +412,10 @@ private fun GameTile(
                 Spacer(Modifier.weight(1f))
                 val awayWins = game.isWinner(game.awayScore, game.homeScore)
                 val homeWins = game.isWinner(game.homeScore, game.awayScore)
+                if (justScored) {
+                    Pill(text = "SCORE UPDATE", background = Color(0xFFFFB300))
+                    Spacer(Modifier.height(6.dp))
+                }
                 if (game.away.isNotBlank()) {
                     TeamLine(game.away, game.awayLogo, game.awayScore, dim = homeWins)
                     Spacer(Modifier.height(8.dp))
@@ -490,6 +496,8 @@ private object SportsAccent {
         Sport.MLB -> Color(0xFFD50032)
         Sport.NBA -> Color(0xFFF2711C)
         Sport.UFC -> Color(0xFFC62828)
+        Sport.NHL -> Color(0xFF00A3E0)
+        Sport.SOCCER -> Color(0xFF2E9E44)
         Sport.BOXING -> Color(0xFFC9A227)
     }
 }
@@ -506,40 +514,168 @@ private fun GameCard.isWinner(mine: String?, theirs: String?): Boolean {
 private fun String.initials(): String =
     split(" ").filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun HighlightCard(h: Highlight, onClick: () -> Unit) {
-    Card(onClick = onClick, modifier = Modifier.width(320.dp)) {
-        Column(Modifier.background(NuvioTheme.colors.BackgroundCard)) {
-            AsyncImage(
-                model = h.thumbnailUrl,
-                contentDescription = h.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+private fun chipColors(selected: Boolean) = ButtonDefaults.colors(
+    containerColor = if (selected) NuvioTheme.colors.FocusBackground else NuvioTheme.colors.BackgroundCard,
+    contentColor = NuvioTheme.colors.TextPrimary
+)
+
+// ---------------------------------------------------------------------------
+// Live scoreboard
+// ---------------------------------------------------------------------------
+
+private val ScoreboardAmber = Color(0xFFFFB300)
+
+/**
+ * Arena-style scoreboard with every live game. It scrolls on its own when there are more
+ * games than fit, and a score flashes amber for a few seconds when it changes.
+ */
+@Composable
+private fun LiveScoreboard(
+    games: List<GameCard>,
+    nextUp: GameCard?,
+    scoreChanges: Set<String>,
+    lastUpdatedMs: Long?
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = Modifier
+            .padding(horizontal = 48.dp)
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(Color(0xFF0D1220), Color(0xFF05070C))))
+            .border(2.dp, ScoreboardAmber.copy(alpha = 0.55f), shape)
+            .padding(vertical = 12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFE53935)))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "LIVE SCOREBOARD",
+                color = ScoreboardAmber,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Black,
+                fontFamily = FontFamily.Monospace,
+                letterSpacing = 2.sp
             )
-            Column(Modifier.padding(12.dp)) {
+            Spacer(Modifier.weight(1f))
+            lastUpdatedMs?.let { ms ->
+                val time = remember(ms) {
+                    java.text.SimpleDateFormat("h:mm:ss a", java.util.Locale.getDefault()).format(java.util.Date(ms))
+                }
                 Text(
-                    text = h.title,
-                    color = NuvioTheme.colors.TextPrimary,
-                    fontSize = 15.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    text = "Updated $time" + if (games.isNotEmpty()) " · every 15s" else "",
+                    color = Color.White.copy(alpha = 0.6f),
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace
                 )
-                Text(
-                    text = "${h.sport.label} · ${h.channel}",
-                    color = NuvioTheme.colors.TextSecondary,
-                    fontSize = 13.sp
-                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        if (games.isEmpty()) {
+            Text(
+                text = buildString {
+                    append("No games live right now")
+                    nextUp?.let { append("  ·  Next: ${it.title}  ${it.statusText}") }
+                },
+                color = Color.White.copy(alpha = 0.8f),
+                fontSize = 15.sp,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .basicMarquee(iterations = Int.MAX_VALUE, velocity = 40.dp)
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                games.forEach { game -> ScoreBox(game, flash = game.key in scoreChanges) }
             }
         }
     }
 }
 
 @Composable
-private fun chipColors(selected: Boolean) = ButtonDefaults.colors(
-    containerColor = if (selected) NuvioTheme.colors.FocusBackground else NuvioTheme.colors.BackgroundCard,
-    contentColor = NuvioTheme.colors.TextPrimary
-)
+private fun ScoreBox(game: GameCard, flash: Boolean) {
+    val accent = SportsAccent.of(game.sport)
+    Column(
+        modifier = Modifier
+            .width(220.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (flash) ScoreboardAmber.copy(alpha = 0.25f) else Color(0xFF141B2B))
+            .border(
+                width = if (flash) 2.dp else 1.dp,
+                color = if (flash) ScoreboardAmber else accent.copy(alpha = 0.6f),
+                shape = RoundedCornerShape(10.dp)
+            )
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = (game.league ?: game.sport.label).uppercase(),
+                color = accent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = game.statusText,
+                color = Color(0xFFFF5252),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        if (game.away.isNotBlank()) {
+            ScoreBoxLine(game.awayAbbr ?: game.away.initials(), game.awayLogo, game.awayScore, flash)
+            Spacer(Modifier.height(4.dp))
+        }
+        ScoreBoxLine(game.homeAbbr ?: game.home.initials(), game.homeLogo, game.homeScore, flash)
+    }
+}
+
+@Composable
+private fun ScoreBoxLine(abbr: String, logo: String?, score: String?, flash: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (logo != null) {
+            AsyncImage(
+                model = logo,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(
+            text = abbr,
+            color = Color.White,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = score ?: "-",
+            color = if (flash) Color.White else ScoreboardAmber,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Black,
+            fontFamily = FontFamily.Monospace
+        )
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Watch dialog

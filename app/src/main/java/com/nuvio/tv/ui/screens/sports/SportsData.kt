@@ -19,12 +19,23 @@ import okhttp3.Request
 // Models
 // ---------------------------------------------------------------------------
 
-enum class Sport(val label: String, val espnPath: String?) {
-    NFL("NFL", "football/nfl"),
-    MLB("MLB", "baseball/mlb"),
-    NBA("NBA", "basketball/nba"),
-    UFC("UFC", "mma/ufc"),
-    BOXING("Boxing", null) // from TheSportsDB
+enum class Sport(val label: String, val espnPaths: List<String>) {
+    NFL("NFL", listOf("football/nfl")),
+    NBA("NBA", listOf("basketball/nba")),
+    MLB("MLB", listOf("baseball/mlb")),
+    NHL("Hockey", listOf("hockey/nhl")),
+    SOCCER(
+        "Soccer",
+        listOf(
+            "soccer/eng.1",          // Premier League
+            "soccer/usa.1",          // MLS
+            "soccer/uefa.champions", // Champions League
+            "soccer/esp.1",          // LaLiga
+            "soccer/mex.1"           // Liga MX
+        )
+    ),
+    UFC("UFC", listOf("mma/ufc")),
+    BOXING("Boxing", emptyList()) // from TheSportsDB
 }
 
 enum class GameState { UPCOMING, LIVE, FINAL }
@@ -45,39 +56,14 @@ data class GameCard(
     val homeColor: Long? = null,    // team color as 0xFFRRGGBB
     val awayColor: Long? = null,
     val eventImage: String? = null, // fight-card artwork (boxing)
-    val broadcasts: List<String> = emptyList() // TV networks carrying it, e.g. "ESPN", "FOX"
+    val broadcasts: List<String> = emptyList(), // TV networks carrying it, e.g. "ESPN", "FOX"
+    val homeAbbr: String? = null,   // short team name for the scoreboard, e.g. "PHX"
+    val awayAbbr: String? = null,
+    val league: String? = null      // e.g. "Premier League" for soccer
 ) {
     val title: String get() = if (away.isBlank()) home else "$away at $home"
     val key: String get() = "${sport.name}:$id"
 }
-
-data class Highlight(
-    val videoId: String,
-    val title: String,
-    val sport: Sport,
-    val channel: String,
-    val published: String
-) {
-    val thumbnailUrl: String get() = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
-    val watchUrl: String get() = "https://www.youtube.com/watch?v=$videoId"
-}
-
-/**
- * Official YouTube channels per sport. Double-check each ID before shipping:
- * open the channel on YouTube, then Share channel > Copy channel ID.
- */
-val HIGHLIGHT_CHANNELS: Map<Sport, List<Pair<String, String>>> = mapOf(
-    Sport.NFL to listOf("NFL" to "UCDVYQ4Zhbm3S2dlz7P1GBDg"),
-    Sport.MLB to listOf("MLB" to "UCoLrcjPV5PbUrUyXq5mjc_A"),
-    Sport.NBA to listOf("NBA" to "UCWJ2lWNubArHWmf3FIHbfcQ"),
-    Sport.UFC to listOf("UFC" to "UCvgfXK4nTYKudb0rFR6noLA"),
-    Sport.BOXING to listOf(
-        "Top Rank" to "UCbzRzJNHx7ZLlJML9BjZQVQ",
-        // Matchroom Boxing: paste its full channel ID (it starts with "UC7LReVje9"),
-        // then remove the // at the start of the next line.
-        // "Matchroom" to "PASTE_MATCHROOM_CHANNEL_ID",
-    )
-)
 
 // ---------------------------------------------------------------------------
 // Network helpers
@@ -117,13 +103,19 @@ class SportsScoresSource(
         }.awaitAll().flatten()
     }
 
-    private suspend fun fetch(sport: Sport): List<GameCard> =
-        if (sport.espnPath != null) fetchEspn(sport) else fetchBoxing()
+    private suspend fun fetch(sport: Sport): List<GameCard> = coroutineScope {
+        if (sport.espnPaths.isEmpty()) return@coroutineScope fetchBoxing()
+        sport.espnPaths.map { path ->
+            async { runCatching { fetchEspn(sport, path) }.getOrDefault(emptyList()) }
+        }.awaitAll().flatten()
+    }
 
-    private suspend fun fetchEspn(sport: Sport): List<GameCard> {
-        val url = "https://site.api.espn.com/apis/site/v2/sports/${sport.espnPath}/scoreboard"
+    private suspend fun fetchEspn(sport: Sport, path: String): List<GameCard> {
+        val url = "https://site.api.espn.com/apis/site/v2/sports/$path/scoreboard"
         val root = client.getJson(url) as? JsonObject ?: return emptyList()
         val events = root["events"] as? JsonArray ?: return emptyList()
+        val leagueName = ((root["leagues"] as? JsonArray)?.firstOrNull() as? JsonObject)
+            ?.let { it.str("abbreviation") ?: it.str("name") }
 
         return events.flatMap { eventEl ->
             val event = eventEl as? JsonObject ?: return@flatMap emptyList()
@@ -163,7 +155,10 @@ class SportsScoresSource(
                     awayLogo = away.competitorImage(),
                     homeColor = home.competitorColor(),
                     awayColor = away.competitorColor(),
-                    broadcasts = comp.broadcastNetworks()
+                    broadcasts = comp.broadcastNetworks(),
+                    homeAbbr = (home["team"] as? JsonObject)?.str("abbreviation"),
+                    awayAbbr = (away["team"] as? JsonObject)?.str("abbreviation"),
+                    league = if (sport.espnPaths.size > 1) leagueName else null
                 )
             }
         }
@@ -236,52 +231,28 @@ class SportsScoresSource(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Highlights: YouTube channel RSS feeds (no API key, no quota)
-// ---------------------------------------------------------------------------
-
-class SportsHighlightsSource(private val client: OkHttpClient) {
-
-    suspend fun fetchAll(): List<Highlight> = coroutineScope {
-        HIGHLIGHT_CHANNELS.flatMap { (sport, channels) ->
-            channels.map { (name, id) ->
-                async { runCatching { fetchChannel(sport, name, id) }.getOrDefault(emptyList()) }
-            }
-        }.awaitAll().flatten().sortedByDescending { it.published }
-    }
-
-    private suspend fun fetchChannel(sport: Sport, name: String, channelId: String): List<Highlight> {
-        val xml = client.getText("https://www.youtube.com/feeds/videos.xml?channel_id=$channelId")
-        return ENTRY.findAll(xml).mapNotNull { m ->
-            val entry = m.groupValues[1]
-            val id = VIDEO_ID.find(entry)?.groupValues?.get(1) ?: return@mapNotNull null
-            val title = TITLE.find(entry)?.groupValues?.get(1)?.unescapeXml() ?: return@mapNotNull null
-            Highlight(id, title, sport, name, PUBLISHED.find(entry)?.groupValues?.get(1).orEmpty())
-        }.filter { it.looksLikeHighlight() }.toList()
-    }
-
-    // Keeps the row about games, not podcasts or press conferences.
-    private fun Highlight.looksLikeHighlight(): Boolean {
-        val t = title.lowercase()
-        return listOf("podcast", "press conference", "live stream", "full show").none { it in t }
-    }
-
-    private companion object {
-        val ENTRY = Regex("<entry>(.*?)</entry>", RegexOption.DOT_MATCHES_ALL)
-        val VIDEO_ID = Regex("<yt:videoId>(.*?)</yt:videoId>")
-        val TITLE = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL)
-        val PUBLISHED = Regex("<published>(.*?)</published>")
-
-        fun String.unescapeXml() = replace("&amp;", "&").replace("&quot;", "\"")
-            .replace("&#39;", "'").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">")
-    }
-}
+private val TWO_WORD_NICKNAMES = setOf(
+    "red sox", "white sox", "blue jays", "trail blazers",
+    "maple leafs", "red wings", "blue jackets", "golden knights"
+)
 
 /** "Arizona Cardinals" -> "Cardinals"; keeps two-word nicknames like "Red Sox". */
 internal fun String.teamNickname(): String {
     val words = trim().split(" ").filter { it.isNotBlank() }
     if (words.isEmpty()) return this
     val lastTwo = words.takeLast(2).joinToString(" ")
-    return if (lastTwo.lowercase() in setOf("red sox", "white sox", "blue jays", "trail blazers")) lastTwo
-    else words.last()
+    return if (lastTwo.lowercase() in TWO_WORD_NICKNAMES) lastTwo else words.last()
 }
+
+/**
+ * Words to look for in channel names and TV guides for this game. Soccer clubs keep
+ * their full name ("Manchester United", not "United"); other sports use the nickname.
+ */
+internal fun GameCard.matchTerms(): List<String> =
+    listOf(home, away).filter { it.isNotBlank() }.map { name ->
+        if (sport == Sport.SOCCER) {
+            name.replace(Regex("\\b(FC|CF|SC|AFC)\\b"), "").trim().replace(Regex("\\s+"), " ")
+        } else {
+            name.teamNickname()
+        }
+    }

@@ -190,7 +190,7 @@ class XtreamSource(private val client: OkHttpClient) {
             ?: return@coroutineScope emptyList()
         if (!account.active) return@coroutineScope emptyList()
 
-        val teams = listOf(game.home, game.away).filter { it.isNotBlank() }.map { it.teamNickname() }
+        val teams = game.matchTerms()
         if (teams.isEmpty()) return@coroutineScope emptyList()
         fun mentionsGame(text: String) = teams.all { text.contains(it, ignoreCase = true) }
 
@@ -269,6 +269,8 @@ class XtreamSource(private val client: OkHttpClient) {
             Sport.MLB -> listOf("mlb", "baseball")
             Sport.NBA -> listOf("nba", "basketball")
             Sport.UFC -> listOf("ufc", "mma")
+            Sport.NHL -> listOf("nhl", "hockey")
+            Sport.SOCCER -> listOf("soccer", "football", "premier", "mls", "liga", "uefa", "champions", "bein", "tudn", "univision", "peacock")
             Sport.BOXING -> listOf("boxing")
         }
         return (general + specific).any { it in text }
@@ -324,7 +326,7 @@ class AddonGameMatcher(
     fun clearCache() = cache.clear()
 
     private suspend fun search(game: GameCard): AddonMatch? = coroutineScope {
-        val teams = listOf(game.home, game.away).filter { it.isNotBlank() }.map { it.teamNickname() }
+        val teams = game.matchTerms()
         if (teams.isEmpty()) return@coroutineScope null
 
         val addons = addonRepository.getInstalledAddons().first().enabledAddons()

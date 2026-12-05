@@ -29,7 +29,8 @@ data class WatchState(
 data class SportsHubUiState(
     val selectedSport: Sport? = null, // null = All
     val games: List<GameCard> = emptyList(),
-    val highlights: List<Highlight> = emptyList(),
+    val scoreChanges: Set<String> = emptySet(), // game keys whose score just changed
+    val lastUpdatedMs: Long? = null,
     val favoriteTeams: Set<String> = emptySet(),
     val isLoading: Boolean = true,
     val error: String? = null,
@@ -56,8 +57,14 @@ data class SportsHubUiState(
     val finals: List<GameCard>
         get() = visibleGames.filter { it.state == GameState.FINAL }
 
-    val visibleHighlights: List<Highlight>
-        get() = highlights.filter { selectedSport == null || it.sport == selectedSport }.take(20)
+    /** Every live game across all sports, for the scoreboard. */
+    val scoreboardGames: List<GameCard>
+        get() = games.filter { it.state == GameState.LIVE }
+            .sortedWith(compareByDescending<GameCard> { it.pinned() }.thenBy { it.sport.ordinal })
+
+    /** The next game to start, shown on the scoreboard when nothing is live. */
+    val nextUp: GameCard?
+        get() = games.filter { it.state == GameState.UPCOMING && it.startTime != null }.minByOrNull { it.startTime!! }
 
     fun isFavorite(game: GameCard) = game.pinned()
 }
@@ -71,7 +78,6 @@ class SportsHubViewModel @Inject constructor(
 
     private val store = SportsHubStore(context)
     private val scores = SportsScoresSource(okHttpClient)
-    private val highlightsSource = SportsHighlightsSource(okHttpClient)
     private val xtream = XtreamSource(okHttpClient)
     private val addonMatcher = AddonGameMatcher(okHttpClient, addonRepository)
 
@@ -85,28 +91,48 @@ class SportsHubViewModel @Inject constructor(
 
     private var pollJob: Job? = null
     private var watchJob: Job? = null
-    private var highlightsLoaded = false
+    private var clearChangesJob: Job? = null
 
-    /** Called while the screen is visible; scores refresh every 30 seconds. */
+    /**
+     * Called while the screen is visible. Scores refresh every 15 seconds while any game is
+     * live, and every 60 seconds otherwise.
+     */
     fun startPolling() {
         if (pollJob?.isActive == true) return
         pollJob = viewModelScope.launch {
-            if (!highlightsLoaded) {
-                launch {
-                    val items = runCatching { highlightsSource.fetchAll() }.getOrDefault(emptyList())
-                    highlightsLoaded = items.isNotEmpty()
-                    _uiState.update { it.copy(highlights = items) }
-                }
-            }
             while (isActive) {
                 runCatching { scores.fetchAll() }
-                    .onSuccess { games ->
-                        _uiState.update { it.copy(games = games, isLoading = false, error = null) }
-                    }
-                    .onFailure { e ->
-                        _uiState.update { it.copy(isLoading = false, error = e.message) }
-                    }
-                delay(30_000)
+                    .onSuccess { games -> applyScores(games) }
+                    .onFailure { e -> _uiState.update { it.copy(isLoading = false, error = e.message) } }
+                val anyLive = _uiState.value.games.any { it.state == GameState.LIVE }
+                delay(if (anyLive) 15_000 else 60_000)
+            }
+        }
+    }
+
+    private fun applyScores(games: List<GameCard>) {
+        val previous = _uiState.value.games.associateBy { it.key }
+        val changed = games.filter { g ->
+            val old = previous[g.key] ?: return@filter false
+            g.state == GameState.LIVE &&
+                (old.homeScore != g.homeScore || old.awayScore != g.awayScore) &&
+                old.homeScore != null && old.awayScore != null
+        }.map { it.key }.toSet()
+
+        _uiState.update {
+            it.copy(
+                games = games,
+                isLoading = false,
+                error = null,
+                lastUpdatedMs = System.currentTimeMillis(),
+                scoreChanges = it.scoreChanges + changed
+            )
+        }
+        if (changed.isNotEmpty()) {
+            // Keep the "just scored" flash on for a few seconds.
+            clearChangesJob = viewModelScope.launch {
+                delay(8_000)
+                _uiState.update { s -> s.copy(scoreChanges = s.scoreChanges - changed) }
             }
         }
     }

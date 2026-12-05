@@ -51,6 +51,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.SportsFootball
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
@@ -911,7 +912,7 @@ open class MainActivity : ComponentActivity() {
 
                     val startDestination = when {
                         needsExperienceSelection -> Screen.ExperienceModeSelection.route
-                        layoutChosen -> Screen.Home.route
+                        layoutChosen -> Screen.SportsHub.route // Sports Hub: open on Sports
                         else -> Screen.LayoutSelection.route
                     }
                     val navController = rememberNavController()
@@ -1113,13 +1114,12 @@ open class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    // Sports Hub: Sports first, Home renamed to Movies, Library and Calendar removed from the menu.
                     val rootRoutes = remember(discoverLocation) {
                         buildSet {
+                            add(Screen.SportsHub.route)
                             add(Screen.Home.route)
                             add(Screen.Search.route)
-                            add(Screen.Library.route)
-                            add(Screen.Calendar.route)
-                            add(Screen.SportsHub.route)
                             add(Screen.Settings.route)
                             if (discoverLocation == DiscoverLocation.IN_SIDEBAR) {
                                 add(Screen.Discover.route)
@@ -1127,19 +1127,15 @@ open class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    val strNavHome = stringResource(R.string.nav_home)
+                    val strNavMovies = stringResource(R.string.nav_movies)
                     val strNavDiscover = stringResource(R.string.nav_discover)
                     val strNavSearch = stringResource(R.string.nav_search)
-                    val strNavLibrary = stringResource(R.string.nav_library)
-                    val strNavCalendar = stringResource(R.string.nav_calendar)
                     val strNavSports = stringResource(R.string.nav_sports)
                     val strNavSettings = stringResource(R.string.nav_settings)
                     val drawerItems = remember(
-                        strNavHome,
+                        strNavMovies,
                         strNavDiscover,
                         strNavSearch,
-                        strNavLibrary,
-                        strNavCalendar,
                         strNavSports,
                         strNavSettings,
                         discoverLocation
@@ -1147,9 +1143,16 @@ open class MainActivity : ComponentActivity() {
                         buildList {
                             add(
                                 DrawerItem(
+                                    route = Screen.SportsHub.route,
+                                    label = strNavSports,
+                                    icon = Icons.Default.SportsFootball
+                                )
+                            )
+                            add(
+                                DrawerItem(
                                     route = Screen.Home.route,
-                                    label = strNavHome,
-                                    icon = Icons.Default.Home
+                                    label = strNavMovies,
+                                    icon = Icons.Default.Movie
                                 )
                             )
                             if (discoverLocation == DiscoverLocation.IN_SIDEBAR) {
@@ -1166,27 +1169,6 @@ open class MainActivity : ComponentActivity() {
                                     route = Screen.Search.route,
                                     label = strNavSearch,
                                     iconRes = R.raw.sidebar_search
-                                )
-                            )
-                            add(
-                                DrawerItem(
-                                    route = Screen.Library.route,
-                                    label = strNavLibrary,
-                                    iconRes = R.raw.sidebar_library
-                                )
-                            )
-                            add(
-                                DrawerItem(
-                                    route = Screen.Calendar.route,
-                                    label = strNavCalendar,
-                                    icon = Icons.Default.CalendarMonth
-                                )
-                            )
-                            add(
-                                DrawerItem(
-                                    route = Screen.SportsHub.route,
-                                    label = strNavSports,
-                                    icon = Icons.Default.SportsFootball
                                 )
                             )
                             add(
