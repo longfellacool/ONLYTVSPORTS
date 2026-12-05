@@ -268,7 +268,7 @@ class XtreamSource(private val client: OkHttpClient) {
             Sport.NFL -> listOf("nfl", "football", "redzone")
             Sport.MLB -> listOf("mlb", "baseball")
             Sport.NBA -> listOf("nba", "basketball")
-            Sport.UFC -> listOf("ufc", "mma")
+            Sport.UFC -> listOf("ufc", "mma", "pfl", "bellator", "fight")
             Sport.NHL -> listOf("nhl", "hockey")
             Sport.SOCCER -> listOf("soccer", "football", "premier", "mls", "liga", "uefa", "champions", "bein", "tudn", "univision", "peacock")
             Sport.BOXING -> listOf("boxing")

@@ -153,7 +153,25 @@ fun SportsHubScreen(
                         ),
                         modifier = if (sport == null) Modifier.focusRequester(firstFocus) else Modifier
                     ) {
-                        if (!selected) {
+                        val logo = sport?.let { state.leagueLogos[it] ?: it.fallbackLogo }
+                        if (logo != null) {
+                            // White badge so dark league logos (NHL, UFC) still show up.
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.White),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AsyncImage(
+                                    model = logo,
+                                    contentDescription = sport?.label,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                        } else if (!selected) {
                             Box(Modifier.size(10.dp).clip(CircleShape).background(accent))
                             Spacer(Modifier.width(8.dp))
                         }

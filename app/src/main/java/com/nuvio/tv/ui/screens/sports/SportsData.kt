@@ -19,11 +19,20 @@ import okhttp3.Request
 // Models
 // ---------------------------------------------------------------------------
 
-enum class Sport(val label: String, val espnPaths: List<String>) {
-    NFL("NFL", listOf("football/nfl")),
-    NBA("NBA", listOf("basketball/nba")),
-    MLB("MLB", listOf("baseball/mlb")),
-    NHL("Hockey", listOf("hockey/nhl")),
+/**
+ * @param logoPath the ESPN league whose logo is shown on this sport's tab.
+ * @param fallbackLogo used until ESPN's feed has supplied a logo.
+ */
+enum class Sport(
+    val label: String,
+    val espnPaths: List<String>,
+    val logoPath: String? = espnPaths.firstOrNull(),
+    val fallbackLogo: String? = null
+) {
+    NFL("NFL", listOf("football/nfl"), fallbackLogo = "https://a.espncdn.com/i/teamlogos/leagues/500/nfl.png"),
+    NBA("NBA", listOf("basketball/nba"), fallbackLogo = "https://a.espncdn.com/i/teamlogos/leagues/500/nba.png"),
+    MLB("MLB", listOf("baseball/mlb"), fallbackLogo = "https://a.espncdn.com/i/teamlogos/leagues/500/mlb.png"),
+    NHL("Hockey", listOf("hockey/nhl"), fallbackLogo = "https://a.espncdn.com/i/teamlogos/leagues/500/nhl.png"),
     SOCCER(
         "Soccer",
         listOf(
@@ -32,9 +41,24 @@ enum class Sport(val label: String, val espnPaths: List<String>) {
             "soccer/uefa.champions", // Champions League
             "soccer/esp.1",          // LaLiga
             "soccer/mex.1"           // Liga MX
-        )
+        ),
+        logoPath = "soccer/usa.1",       // MLS logo on the Soccer tab
+        fallbackLogo = "https://a.espncdn.com/i/leaguelogos/soccer/500/19.png"
     ),
-    UFC("UFC", listOf("mma/ufc")),
+    // UFC plus the other major MMA promotions ESPN covers.
+    UFC(
+        "UFC/MMA",
+        listOf(
+            "mma/ufc",
+            "mma/pfl",
+            "mma/bellator",
+            "mma/cage-warriors",
+            "mma/lfa",
+            "mma/ksw",
+            "mma/rizin"
+        ),
+        logoPath = "mma/ufc"
+    ),
     BOXING("Boxing", emptyList()) // from TheSportsDB
 }
 
@@ -93,14 +117,20 @@ internal fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive
 // Note: ESPN's scoreboard feeds are public but undocumented and can change.
 // ---------------------------------------------------------------------------
 
+/** Games plus the league logos found in ESPN's feeds. */
+data class ScoresResult(val games: List<GameCard>, val leagueLogos: Map<Sport, String>)
+
 class SportsScoresSource(
     private val client: OkHttpClient,
     private val sportsDbKey: String = "123" // TheSportsDB free key; swap in your own
 ) {
-    suspend fun fetchAll(): List<GameCard> = coroutineScope {
-        Sport.entries.map { sport ->
+    private val logos = java.util.concurrent.ConcurrentHashMap<Sport, String>()
+
+    suspend fun fetchAll(): ScoresResult = coroutineScope {
+        val games = Sport.entries.map { sport ->
             async { runCatching { fetch(sport) }.getOrDefault(emptyList()) }
         }.awaitAll().flatten()
+        ScoresResult(games, logos.toMap())
     }
 
     private suspend fun fetch(sport: Sport): List<GameCard> = coroutineScope {
@@ -113,9 +143,13 @@ class SportsScoresSource(
     private suspend fun fetchEspn(sport: Sport, path: String): List<GameCard> {
         val url = "https://site.api.espn.com/apis/site/v2/sports/$path/scoreboard"
         val root = client.getJson(url) as? JsonObject ?: return emptyList()
+        val league = (root["leagues"] as? JsonArray)?.firstOrNull() as? JsonObject
+        val leagueName = league?.let { it.str("abbreviation") ?: it.str("name") }
+        if (path == sport.logoPath) {
+            ((league?.get("logos") as? JsonArray)?.firstOrNull() as? JsonObject)?.str("href")
+                ?.let { logos[sport] = it }
+        }
         val events = root["events"] as? JsonArray ?: return emptyList()
-        val leagueName = ((root["leagues"] as? JsonArray)?.firstOrNull() as? JsonObject)
-            ?.let { it.str("abbreviation") ?: it.str("name") }
 
         return events.flatMap { eventEl ->
             val event = eventEl as? JsonObject ?: return@flatMap emptyList()

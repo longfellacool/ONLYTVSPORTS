@@ -30,6 +30,7 @@ data class SportsHubUiState(
     val selectedSport: Sport? = null, // null = All
     val games: List<GameCard> = emptyList(),
     val scoreChanges: Set<String> = emptySet(), // game keys whose score just changed
+    val leagueLogos: Map<Sport, String> = emptyMap(),
     val lastUpdatedMs: Long? = null,
     val favoriteTeams: Set<String> = emptySet(),
     val isLoading: Boolean = true,
@@ -102,7 +103,10 @@ class SportsHubViewModel @Inject constructor(
         pollJob = viewModelScope.launch {
             while (isActive) {
                 runCatching { scores.fetchAll() }
-                    .onSuccess { games -> applyScores(games) }
+                    .onSuccess { result ->
+                        _uiState.update { it.copy(leagueLogos = it.leagueLogos + result.leagueLogos) }
+                        applyScores(result.games)
+                    }
                     .onFailure { e -> _uiState.update { it.copy(isLoading = false, error = e.message) } }
                 val anyLive = _uiState.value.games.any { it.state == GameState.LIVE }
                 delay(if (anyLive) 15_000 else 60_000)
