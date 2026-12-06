@@ -1014,7 +1014,7 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
                     val openOnRoute = remember { com.nuvio.tv.livetv.startup.StartPage.cachedRoute(this@MainActivity) }
                     val startDestination = when {
                         needsExperienceSelection -> Screen.ExperienceModeSelection.route
-                        layoutChosen -> Screen.SportsHub.route // Sports Hub: open on Sports
+                        layoutChosen -> Screen.Sports.route // Sports Hub: open on Game Finder
                         else -> Screen.LayoutSelection.route
                     }
                     val navController = rememberNavController()
@@ -1297,7 +1297,6 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
                     // Sports Hub: Sports first, Home renamed to Movies, Library and Calendar off the menu.
                     val rootRoutes = remember(discoverLocation, liveTvInSidebar, onDemandInSidebar, recordingsFromGuide) {
                         buildSet {
-                            add(Screen.SportsHub.route)
                             add(Screen.Home.route)
                             if (!recordingsFromGuide) add(Screen.Recordings.route)
                             if (liveTvInSidebar) add(Screen.LiveTv.route)
@@ -1365,18 +1364,12 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
                             else -> null
                         }
                         buildList {
-                            // Sports Hub's own Sports page always comes first.
-                            add(
-                                DrawerItem(
-                                    route = Screen.SportsHub.route,
-                                    label = strNavSports,
-                                    icon = Icons.Default.SportsFootball
-                                )
-                            )
+                            // Sports Hub: Game Finder always comes first (the app opens on it).
+                            add(DrawerItem(route = Screen.Sports.route, label = "Game Finder", icon = Icons.Default.EmojiEvents))
                             var lineDone = false
                             pages.order(sideMenuOrder).forEach { id ->
-                                // Sports Hub: Library and Calendar stay off the menu.
-                                if (id == pages.LIBRARY || id == pages.CALENDAR) return@forEach
+                                // Sports Hub: Library and Calendar stay off the menu; Game Finder is already first.
+                                if (id == pages.LIBRARY || id == pages.CALENDAR || id == pages.SPORTS) return@forEach
                                 val item = page(id) ?: return@forEach
                                 // The thin line goes above the first of Live TV's pages (not when it's first).
                                 val line = sideMenuLine && !lineDone && id in pages.LIVE_FAMILY && isNotEmpty()

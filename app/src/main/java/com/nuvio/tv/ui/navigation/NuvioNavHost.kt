@@ -55,7 +55,6 @@ import com.nuvio.tv.ui.screens.detail.EpisodeDownloadChooser
 import com.nuvio.tv.ui.screens.home.HomeScreen
 import com.nuvio.tv.ui.screens.addon.AddonManagerScreen
 import com.nuvio.tv.ui.screens.addon.CatalogOrderScreen
-import com.nuvio.tv.ui.screens.sports.SportsHubScreen
 import com.nuvio.tv.ui.screens.library.LibraryScreen
 import com.nuvio.tv.ui.screens.player.PlayerExitReason
 import com.nuvio.tv.ui.screens.player.PlayerScreen
@@ -281,7 +280,7 @@ private fun PlaybackNavHost(
             ExperienceModeSelectionScreen(
                 onContinue = { mode ->
                     val destination = if (mode == ExperienceMode.ESSENTIAL) {
-                        Screen.SportsHub.route
+                        Screen.Sports.route // Sports Hub: open on Game Finder
                     } else {
                         Screen.LayoutSelection.route
                     }
@@ -295,7 +294,7 @@ private fun PlaybackNavHost(
         composable(Screen.LayoutSelection.route) {
             LayoutSelectionScreen(
                 onContinue = {
-                    navController.navigate(Screen.SportsHub.route) {
+                    navController.navigate(Screen.Sports.route) { // Sports Hub: open on Game Finder
                         popUpTo(Screen.LayoutSelection.route) { inclusive = true }
                     }
                 }
@@ -1610,37 +1609,6 @@ private fun PlaybackNavHost(
         // The same page from the side menu: a menu page (Back opens the menu).
         forkPageComposable(Screen.DownloadsPage.route) {
             com.nuvio.tv.livetv.ondemand.PlaylistDownloadsScreen { play -> playDownload(navController, play) }
-        }
-
-        rootComposable(Screen.SportsHub.route) {
-            SportsHubScreen(
-                showBuiltInHeader = !hideBuiltInHeaders,
-                onPlayUrl = { url, title, channelName ->
-                    navController.navigate(
-                        Screen.Player.createRoute(
-                            streamUrl = url,
-                            title = title,
-                            streamName = channelName,
-                            contentType = "tv",
-                            contentName = title,
-                            addonName = "My IPTV",
-                            streamDescription = channelName
-                        )
-                    )
-                },
-                onOpenAddonStreams = { videoId, contentType, title ->
-                    navController.navigate(
-                        Screen.Stream.createRoute(
-                            videoId = videoId,
-                            contentType = contentType,
-                            title = title,
-                            contentId = videoId,
-                            contentName = title,
-                            manualSelection = true
-                        )
-                    )
-                }
-            )
         }
 
         rootComposable(Screen.Library.route) {
