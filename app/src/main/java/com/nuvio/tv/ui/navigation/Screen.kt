@@ -152,6 +152,8 @@ sealed class Screen(val route: String) {
     }
     /** Live TV fork: the same Downloads page, opened from the side menu (a menu page). */
     data object DownloadsPage : Screen("downloads")
+    /** Sports Hub (longfellacool): the custom sports page the app opens on. */
+    data object SportsHub : Screen("sports_hub")
     data object Settings : Screen("settings")
     data object LiveTv : Screen("live_tv")
     data object LiveTvPlayer : Screen("live_tv_player")

@@ -8,7 +8,7 @@ import org.junit.Test
 class SettingsCatalogTest {
 
     @Test
-    fun `primary profile in advanced debug build sees every category in group order`() {
+    fun `primary profile in advanced debug build sees every category except account in group order`() {
         val categories = visibleSettingsCategories(
             isPrimaryProfile = true,
             isEssentialMode = false,
@@ -17,7 +17,6 @@ class SettingsCatalogTest {
 
         assertEquals(
             listOf(
-                SettingsCategory.ACCOUNT,
                 SettingsCategory.PROFILES,
                 SettingsCategory.APPEARANCE,
                 SettingsCategory.LAYOUT,
@@ -127,8 +126,8 @@ class SettingsCatalogTest {
             assertFalse(SettingsCategory.WATCH_PARTY in unavailable)
         }
         assertEquals(
-            listOf(SettingsCategory.ACCOUNT, SettingsCategory.PROFILES, SettingsCategory.WATCH_PARTY),
-            visibleSettingsCategories(true, isEssentialMode = false, isDebugBuild = false, isWatchPartyAvailable = true).take(3)
+            listOf(SettingsCategory.PROFILES, SettingsCategory.WATCH_PARTY),
+            visibleSettingsCategories(true, isEssentialMode = false, isDebugBuild = false, isWatchPartyAvailable = true).take(2)
         )
     }
 

@@ -195,8 +195,9 @@ android {
         buildConfigField("String", "SENTRY_DSN", buildConfigString(sentryDsn))
 
         // In-app updater (GitHub Releases)
-        buildConfigField("String", "GITHUB_OWNER", "\"homelessbrian\"")
-        buildConfigField("String", "GITHUB_REPO", "\"NuvioPlusIPTV\"")
+        // Sports Hub: check this fork's releases for updates.
+        buildConfigField("String", "GITHUB_OWNER", "\"longfellacool\"")
+        buildConfigField("String", "GITHUB_REPO", "\"ONLYTVSPORTS\"")
     }
 
     flavorDimensions += "distribution"
@@ -414,6 +415,14 @@ android.defaultConfig.versionCode = (android.defaultConfig.versionCode ?: 1) * 1
 (findProperty("livetvVersionName") as String?)?.takeIf { it.isNotBlank() }?.let {
     android.defaultConfig.versionName = it
 }
+// Sports Hub releases use their own version numbers (2.0.x), which keep counting up from
+// the earlier Sports Hub builds so every release installs as an update.
+providers.gradleProperty("sportsHubVersionCode").orNull?.toIntOrNull()?.let {
+    android.defaultConfig.versionCode = it
+}
+providers.gradleProperty("sportsHubVersionName").orNull?.takeIf { it.isNotBlank() }?.let {
+    android.defaultConfig.versionName = it
+}
 
 // Test builds (-PlivetvTestBuild=true) are their own app ("Nuvio + IPTV Test") on their own update track.
 // Version code: 200000000 + minutes since 2026, so every new test build is newer than the last.
@@ -458,7 +467,8 @@ androidComponents {
         // Test builds (-PlivetvTestBuild=true) get their own ID, so they install next to the
         // real app instead of replacing it.
         val testBuild = (findProperty("livetvTestBuild") as String?)?.toBoolean() == true
-        if (!isPlaystore) variant.applicationId.set(if (testBuild) "com.nuvio.livetv.test" else "com.nuvio.livetv")
+        // Sports Hub: keep the app ID existing Sports Hub installs have, so updates install over them.
+        if (!isPlaystore) variant.applicationId.set(if (testBuild) "com.nuvio.livetv.test" else "com.nuvio.tv")
     }
     // Only the full flavor ships the in-app updater.
     onVariants(selector().withFlavor("distribution" to "full")) { variant ->

@@ -136,6 +136,8 @@ class AddonRepositoryImpl(
 
     init {
         syncScope.launch { loadManifestCacheFromDisk() }
+        // Sports Hub: make sure the built-in catalog addon is installed (once).
+        syncScope.launch { runCatching { preferences.ensureBundledAddons() } }
     }
 
     private fun isCacheStale(): Boolean =

@@ -1,0 +1,125 @@
+name: Sports Hub release
+
+# Every push to the sports-hub branch builds a signed APK and publishes it as a
+# GitHub release. Installed copies of Sports Hub check this repo's releases and
+# offer the update on the TV (over the air).
+#
+# Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   SPORTS_HUB_KEYSTORE_BASE64   - the signing key, base64-encoded
+#   SPORTS_HUB_KEYSTORE_PASSWORD - its password
+# Keep the same key forever: Android only installs an update signed with the
+# same key as the installed app.
+
+on:
+  push:
+    # sports-hub publishes releases; other listed branches only check that the app builds.
+    branches: [sports-hub, iptv-merge]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sports-hub-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set version
+        run: |
+          echo "VERSION_NAME=2.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$((200000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+
+      - name: Check signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SPORTS_HUB_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.SPORTS_HUB_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Add the SPORTS_HUB_KEYSTORE_BASE64 and SPORTS_HUB_KEYSTORE_PASSWORD repository secrets first."
+            exit 1
+          fi
+
+      - name: Set up Go (VPN component)
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.3"
+          cache-dependency-path: vpn-android/native/go.sum
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Make sure CMake 3.22.1 is installed
+        run: |
+          if [ ! -x "$ANDROID_HOME/cmake/3.22.1/bin/cmake" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "cmake;3.22.1"
+          fi
+
+      - name: Prepare local properties and signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SPORTS_HUB_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.SPORTS_HUB_KEYSTORE_PASSWORD }}
+        run: |
+          touch local.properties local.dev.properties
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/sportshub.jks"
+          {
+            echo "NUVIO_RELEASE_STORE_FILE=$RUNNER_TEMP/sportshub.jks"
+            echo "NUVIO_RELEASE_KEY_ALIAS=sportshub"
+            echo "NUVIO_RELEASE_KEY_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "NUVIO_RELEASE_STORE_PASSWORD=$KEYSTORE_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Fetch native prebuilts
+        run: |
+          python3 native/usenet/scripts/fetch_prebuilts.py
+          python3 native/usenet/scripts/check_prebuilts.py
+
+      - name: Build release APKs
+        run: >
+          ./gradlew :app:assembleFullRelease --stacktrace
+          -PsportsHubVersionName="$VERSION_NAME"
+          -PsportsHubVersionCode="$VERSION_CODE"
+
+      - name: Package OpenVPN 2 corresponding source (GPL)
+        run: |
+          mkdir -p dist
+          python3 vpn-android/ci/package-openvpn2-sources.py --output dist/openvpn2-corresponding-source.tar.gz
+
+      - name: Rename APKs
+        run: |
+          mkdir -p dist
+          for apk in app/build/outputs/apk/full/release/*.apk; do
+            name=$(basename "$apk")
+            case "$name" in
+              *universal*) cp "$apk" dist/SportsHub-universal.apk ;;
+              *arm64-v8a*) cp "$apk" "dist/SportsHub-$VERSION_NAME-arm64-v8a.apk" ;;
+              *armeabi-v7a*) cp "$apk" "dist/SportsHub-$VERSION_NAME-armeabi-v7a.apk" ;;
+              *x86_64*) cp "$apk" "dist/SportsHub-$VERSION_NAME-x86_64.apk" ;;
+              *x86*) cp "$apk" "dist/SportsHub-$VERSION_NAME-x86.apk" ;;
+            esac
+          done
+          ls -la dist
+
+      - name: Publish GitHub release
+        if: github.ref == 'refs/heads/sports-hub'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          notes=$(printf '%s\n\n%s' "Sports Hub $VERSION_NAME" "${COMMIT_MESSAGE:-Manual build}" | sed '/^Co-Authored-By:/d;/^Claude-Session:/d')
+          gh release create "v$VERSION_NAME" dist/*.apk dist/*.tar.gz \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Sports Hub $VERSION_NAME" \
+            --notes "$notes" \
+            --latest

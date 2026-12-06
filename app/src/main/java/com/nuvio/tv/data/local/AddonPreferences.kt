@@ -25,6 +25,10 @@ class AddonPreferences @Inject constructor(
 ) {
     companion object {
         private const val FEATURE = "addon_preferences"
+
+        /** Sports Hub: catalog addon built into the app (Netflix, Disney+, Prime Video, HBO Max... catalogs). */
+        const val STREAMING_CATALOGS_URL =
+            "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/bmZ4LGRucCxhbXAsYXRwLGhibSxwbXAscGNwLGhsdSxkcGUsbmZrOjpVUzoxNzk2NDMyODAyMjYwOjA6MDpVUw%3D%3D"
     }
 
     private fun effectiveProfileId(): Int {
@@ -49,6 +53,7 @@ class AddonPreferences @Inject constructor(
     private val userSetNamesKey = stringPreferencesKey("addon_user_set_names")
     private val addonEnabledStatesKey = stringPreferencesKey("installed_addon_enabled_states")
     private val manifestSuffix = "/manifest.json"
+    private val bundledAddonsKey = stringPreferencesKey("sports_hub_bundled_addons_v1")
 
     private fun canonicalizeUrl(url: String): String {
         val trimmed = url.trim().trimEnd('/')
@@ -92,6 +97,30 @@ class AddonPreferences @Inject constructor(
                 preferences[orderedUrlsKey] = gson.toJson(legacySet.toList())
                 preferences.remove(legacyUrlsKey)
             }
+        }
+    }
+
+    /**
+     * Sports Hub: adds the built-in addons once to installs that predate them. Runs a single
+     * time per profile, so if the user later removes one it stays removed.
+     */
+    suspend fun ensureBundledAddons() {
+        val ds = store()
+        if (ds.data.first()[bundledAddonsKey] != null) return
+        ds.edit { preferences ->
+            if (preferences[bundledAddonsKey] != null) return@edit
+            val current = getCurrentList(preferences)
+            val bundled = listOf(STREAMING_CATALOGS_URL).map(::canonicalizeUrl)
+            val missing = bundled.filter { url ->
+                current.none { canonicalizeUrl(it).equals(url, ignoreCase = true) }
+            }
+            if (missing.isNotEmpty()) {
+                preferences[orderedUrlsKey] = gson.toJson(current + missing)
+                val states = getCurrentEnabledStates(preferences).toMutableMap()
+                missing.forEach { states[it] = true }
+                preferences[addonEnabledStatesKey] = gson.toJson(states)
+            }
+            preferences[bundledAddonsKey] = "done"
         }
     }
 
@@ -238,8 +267,9 @@ class AddonPreferences @Inject constructor(
         }
     }
 
-    private fun getDefaultAddons(): Set<String> = setOf(
+    private fun getDefaultAddons(): Set<String> = linkedSetOf(
         "https://v3-cinemeta.strem.io",
-        "https://opensubtitles-v3.strem.io"
+        "https://opensubtitles-v3.strem.io",
+        STREAMING_CATALOGS_URL
     )
 }
