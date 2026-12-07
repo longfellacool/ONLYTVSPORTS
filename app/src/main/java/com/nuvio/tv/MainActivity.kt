@@ -444,6 +444,13 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
             Locale.setDefault(locale)
             val config = Configuration(newBase.resources.configuration)
             config.setLocale(locale)
+            // Game Finder phone/tablet app: TV layouts scaled to fit the screen.
+            com.nuvio.tv.ui.touch.TouchTapAdapter.adjustConfiguration(newBase, config)
+            super.attachBaseContext(newBase.createConfigurationContext(config))
+        } else if (com.nuvio.tv.ui.touch.TouchTapAdapter.enabled) {
+            val config = com.nuvio.tv.ui.touch.TouchTapAdapter.adjustConfiguration(
+                newBase, Configuration(newBase.resources.configuration)
+            )
             super.attachBaseContext(newBase.createConfigurationContext(config))
         } else {
             // Cache not ready yet (very early cold start) — use system locale
@@ -514,6 +521,8 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
         val launchEpisode = intent?.getIntExtra("episode", -1)?.takeIf { it >= 0 }
         val launchEpisodeTitle = intent?.getStringExtra("episodeTitle")
         captureDeepLinkIntent(intent)
+
+        if (com.nuvio.tv.ui.touch.TouchTapAdapter.enabled) setUpPhoneScreen()
 
         setContent {
             var hasSelectedProfileThisSession by rememberSaveable { mutableStateOf(false) }
@@ -1698,6 +1707,33 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         if (!hasFocus) remoteInputRouter.cancelPending()
         super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && com.nuvio.tv.ui.touch.TouchTapAdapter.enabled) hidePhoneSystemBars()
+    }
+
+    /**
+     * Game Finder phone/tablet app: landscape, full screen (bars come back with a swipe), the
+     * screen kept clear of the camera cut-out, and taps working the TV controls.
+     */
+    private fun setUpPhoneScreen() {
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        hidePhoneSystemBars()
+        val content = findViewById<android.view.View>(android.R.id.content)
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(content) { v, insets ->
+            val cut = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(cut.left, cut.top, cut.right, cut.bottom)
+            insets
+        }
+        com.nuvio.tv.ui.touch.TouchTapAdapter.install(window)
+    }
+
+    private fun hidePhoneSystemBars() {
+        val w = window ?: return
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false)
+        androidx.core.view.WindowInsetsControllerCompat(w, w.decorView).apply {
+            hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
     }
 
     override fun onStart() {

@@ -170,3 +170,8 @@
 # Audio Sync speech recognition uses JNI to read configuration fields by name.
 -keep class com.k2fsa.sherpa.onnx.** { *; }
 -keep interface com.k2fsa.sherpa.onnx.** { *; }
+
+# Game Finder phone/tablet app: the touch adapter (ui/touch/TouchTapAdapter) tells controls that
+# already answer touch apart by their Compose modifier class names.
+-keepnames class androidx.compose.foundation.**
+-keepnames class androidx.compose.ui.input.pointer.**

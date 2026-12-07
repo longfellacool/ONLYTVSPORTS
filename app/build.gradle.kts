@@ -131,6 +131,9 @@ val releaseStorePasswordValue = env("NUVIO_RELEASE_STORE_PASSWORD")
 
 val dvrMpvVersion = "0.2.1"
 
+// Game Finder phone/tablet app (-PgameFinderPhone=true): its own app ID, touch support, no TV launcher entry.
+val gameFinderPhone = (findProperty("gameFinderPhone") as String?)?.toBoolean() == true
+
 android {
     namespace = "com.nuvio.tv"
     compileSdk = 36
@@ -198,6 +201,9 @@ android {
         // Sports Hub: check this fork's releases for updates.
         buildConfigField("String", "GITHUB_OWNER", "\"longfellacool\"")
         buildConfigField("String", "GITHUB_REPO", "\"ONLYTVSPORTS\"")
+        buildConfigField("boolean", "IS_PHONE_BUILD", gameFinderPhone.toString())
+        manifestPlaceholders["tvLauncherCategory"] =
+            if (gameFinderPhone) "android.intent.category.DEFAULT" else "android.intent.category.LEANBACK_LAUNCHER"
     }
 
     flavorDimensions += "distribution"
@@ -454,6 +460,10 @@ if (livetvIsTestBuild) {
     }
     android.sourceSets.getByName("release").res.srcDir("src/livetvTest/res")
 }
+if (gameFinderPhone) {
+    // Phone/tablet manifest additions (touch screen required, gesture back sent as the Back key).
+    android.sourceSets.getByName("release").manifest.srcFile("src/phone/AndroidManifest.xml")
+}
 
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
@@ -468,7 +478,13 @@ androidComponents {
         // real app instead of replacing it.
         val testBuild = (findProperty("livetvTestBuild") as String?)?.toBoolean() == true
         // Sports Hub: keep the app ID existing Sports Hub installs have, so updates install over them.
-        if (!isPlaystore) variant.applicationId.set(if (testBuild) "com.nuvio.livetv.test" else "com.nuvio.tv")
+        if (!isPlaystore) variant.applicationId.set(
+            when {
+                testBuild -> "com.nuvio.livetv.test"
+                gameFinderPhone -> "com.gamefinder.mobile"
+                else -> "com.nuvio.tv"
+            }
+        )
     }
     // Only the full flavor ships the in-app updater.
     onVariants(selector().withFlavor("distribution" to "full")) { variant ->

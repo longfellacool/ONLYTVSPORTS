@@ -1843,7 +1843,8 @@ private fun LiveTvGuideScreenBody(
                                         if (it.height != gridHeightPx) gridHeightPx = it.height
                                     },
                                     contentPadding = PaddingValues(bottom = endPadding),
-                                    userScrollEnabled = false
+                                    // Game Finder phone/tablet app: the guide scrolls with a finger.
+                                    userScrollEnabled = com.nuvio.tv.BuildConfig.IS_PHONE_BUILD
                                 ) {
                                     itemsIndexed(channels, key = { _, c -> c.key }) { index, ch ->
                                         androidx.compose.runtime.CompositionLocalProvider(LocalGuideScale provides guideScale(settings)) { GuideRow(
@@ -1869,6 +1870,16 @@ private fun LiveTvGuideScreenBody(
                                                 pendingHidden = if (ch.key in pendingHidden) pendingHidden - ch.key else pendingHidden + ch.key
                                                 runCatching { gridFocus.requestFocus() }
                                             }) else null,
+                                            // Game Finder phone/tablet app: tapping a channel plays it.
+                                            onTap = if (com.nuvio.tv.BuildConfig.IS_PHONE_BUILD) {
+                                                val tapView = androidx.compose.ui.platform.LocalView.current
+                                                ({
+                                                    row = index
+                                                    nameFocus = false
+                                                    runCatching { gridFocus.requestFocus() }
+                                                    com.nuvio.tv.ui.touch.TouchTapAdapter.pressOk(tapView)
+                                                })
+                                            } else null,
                                             moving = reorderKey == ch.key,
                                             reorderMode = reorderActive,
                                             nameFocused = (index == row && gridFocused && nameFocus) ||
@@ -3061,6 +3072,8 @@ private fun GuideRow(
     /** In Copy channels to a group: true = picked, false = not. Null otherwise. */
     picked: Boolean? = null,
     onToggleVisibility: (() -> Unit)? = null,
+    /** Game Finder phone/tablet app: a tap on the row. */
+    onTap: (() -> Unit)? = null,
     /** Picked up to be moved with "Reorder channels". */
     moving: Boolean = false,
     /** "Reorder channels" is on: every channel shows the move marker. */
@@ -3086,7 +3099,11 @@ private fun GuideRow(
             .height(rowHeight)
             .padding(vertical = 2.dp)
             .graphicsLayer { alpha = if (visible == false) 0.45f else 1f }
-            .then(if (onToggleVisibility != null) Modifier.clickable(onClick = onToggleVisibility) else Modifier)
+            .then(
+                if (onToggleVisibility != null) Modifier.clickable(onClick = onToggleVisibility)
+                else if (onTap != null) Modifier.clickable(onClick = onTap)
+                else Modifier
+            )
     ) {
         // Channel cell
         // The channel cell is never highlighted; the program under the cursor is.

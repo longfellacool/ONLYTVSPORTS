@@ -5,6 +5,9 @@ import com.nuvio.tv.data.remote.dto.GitHubAssetDto
 
 internal object AbiSelector {
 
+    /** Name of the phone/tablet app's APK in each release (GameFinderPhone.apk). */
+    private const val PHONE_APK_PREFIX = "GameFinderPhone"
+
     private val knownAbis = listOf(
         "arm64-v8a",
         "armeabi-v7a",
@@ -13,7 +16,11 @@ internal object AbiSelector {
     )
 
     fun chooseBestApkAsset(assets: List<GitHubAssetDto>): GitHubAssetDto? {
-        val apkAssets = assets.filter { it.name.endsWith(".apk", ignoreCase = true) }
+        // Releases carry both apps: the phone/tablet app takes only its own APK, the TV app never does.
+        val apkAssets = assets.filter {
+            it.name.endsWith(".apk", ignoreCase = true) &&
+                it.name.startsWith(PHONE_APK_PREFIX, ignoreCase = true) == com.nuvio.tv.BuildConfig.IS_PHONE_BUILD
+        }
         if (apkAssets.isEmpty()) return null
         if (apkAssets.size == 1) return apkAssets.first()
 

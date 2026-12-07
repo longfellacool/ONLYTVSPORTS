@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Game Finder phone/tablet app only (-PgameFinderPhone=true). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Phones and tablets only. -->
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="true"
+        tools:replace="android:required" />
+
+    <!-- The app's screens listen for the Back key; this keeps the back gesture sending it. -->
+    <application
+        android:enableOnBackInvokedCallback="false"
+        tools:ignore="UnusedAttribute" />
+
+</manifest>

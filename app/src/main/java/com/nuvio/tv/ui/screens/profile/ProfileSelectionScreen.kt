@@ -2158,7 +2158,7 @@ internal fun ProfileUnlockDialog(
     onDismiss: () -> Unit,
     onSubmit: (String) -> Unit,
 ) {
-    androidx.compose.ui.window.Dialog(
+    com.nuvio.tv.ui.touch.Dialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
     ) {
