@@ -490,7 +490,7 @@
     <string name="settings_advanced_subtitle">Performanse, navigacija, keš i dijagnostika</string>
     <string name="experience_mode_essential">Osnovno</string>
     <string name="experience_mode_advanced">Napredno</string>
-    <string name="experience_mode_choose_title">Izaberite vaše Nuvio iskustvo</string>
+    <string name="experience_mode_choose_title">Izaberite vaše GAME FINDER + TV iskustvo</string>
     <string name="experience_mode_choose_subtitle">Počnite jednostavno ili otključajte svako prilagođavanje. Možete promeniti bilo kada.</string>
     <string name="experience_mode_essential_card_subtitle">Fokusirano podešavanje, dodaci, osnove reprodukcije, Trakt i podešavanja naloga.</string>
     <string name="experience_mode_advanced_card_subtitle">Puna podešavanja, kontrole rasporeda, redosled kataloga, kolekcije, priključci i dijagnostika.</string>
@@ -2181,7 +2181,7 @@
     <string name="catalog_see_all_empty_title">Nema dostupnih stavki</string>
     <string name="catalog_see_all_empty_subtitle">Pokušajte sa drugim katalogom ili proverite ponovo kasnije</string>
 
-    <string name="layout_selection_welcome">Welcome to Nuvio</string>
+    <string name="layout_selection_welcome">Welcome to GAME FINDER + TV</string>
     <string name="layout_selection_subtitle">Izaberite raspored početnog ekrana</string>
     <string name="layout_selection_continue">Continue</string>
 

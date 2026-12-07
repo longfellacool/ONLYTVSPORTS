@@ -67,10 +67,10 @@ object ThemeColors {
         secondary = NuvioPrimitives.amber500,
         secondaryVariant = NuvioPrimitives.amber700,
         focusRing = NuvioPrimitives.amber300,
-        focusBackground = Color(0xFF3D2D1A),
-        background = Color(0xFF0F0D0D),
-        backgroundElevated = Color(0xFF1E1A1A),
-        backgroundCard = Color(0xFF24201A)
+        focusBackground = Color(0xFF3A3110),
+        background = Color(0xFF0A0A0A),
+        backgroundElevated = Color(0xFF161616),
+        backgroundCard = Color(0xFF1E1C14)
     )
 
     val Rose = ThemeColorPalette(

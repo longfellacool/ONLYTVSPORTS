@@ -915,7 +915,7 @@
     <string name="catalog_see_all_empty_subtitle">Išbandykite kitą katalogą arba patikrinkite vėliau</string>
 
     <!-- LayoutSelectionScreen -->
-    <string name="layout_selection_welcome">Sveiki atvykę į Nuvio</string>
+    <string name="layout_selection_welcome">Sveiki atvykę į GAME FINDER + TV</string>
     <string name="layout_selection_subtitle">Pasirinkite, kaip norite matyti pradinį ekraną</string>
     <string name="layout_selection_continue">Tęsti</string>
 
@@ -1317,7 +1317,7 @@
     <string name="settings_advanced_subtitle">Našumas, naršymas, podėlis ir diagnostika</string>
     <string name="experience_mode_essential">Pagrindinis</string>
     <string name="experience_mode_advanced">Išplėstinis</string>
-    <string name="experience_mode_choose_title">Pasirinkite „Nuvio“ naudojimo režimą</string>
+    <string name="experience_mode_choose_title">Pasirinkite „GAME FINDER + TV“ naudojimo režimą</string>
     <string name="experience_mode_choose_subtitle">Pradėkite nuo paprastų nustatymų arba įjunkite visas tinkinimo galimybes. Režimą galėsite pakeisti bet kada.</string>
     <string name="experience_mode_essential_card_subtitle">Pagrindiniai nustatymai, priedai, atkūrimas, „Trakt“ ir paskyra.</string>
     <string name="experience_mode_advanced_card_subtitle">Visi nustatymai, išdėstymas, katalogų tvarka, kolekcijos, įskiepiai ir diagnostika.</string>

@@ -431,7 +431,7 @@
     <string name="settings_advanced_subtitle">الأداء، التنقل، ذاكرة التخزين المؤقت، والتشخيصات</string>
     <string name="experience_mode_essential">أساسية</string>
     <string name="experience_mode_advanced">متقدمة</string>
-    <string name="experience_mode_choose_title">اختر مستوى إعدادات Nuvio</string>
+    <string name="experience_mode_choose_title">اختر مستوى إعدادات GAME FINDER + TV</string>
     <string name="experience_mode_choose_subtitle">ابدأ ببساطة أو افتح جميع خيارات التخصيص. يمكنك التبديل في أي وقت.</string>
     <string name="experience_mode_essential_card_subtitle">إعداد مبسّط، الإضافات، أساسيات التشغيل، Trakt، وإعدادات الحساب.</string>
     <string name="experience_mode_advanced_card_subtitle">الإعدادات الكاملة، عناصر التحكم في التخطيط، ترتيب القوائم، المجموعات، الملحقات، والتشخيصات.</string>
@@ -2197,7 +2197,7 @@
     <string name="catalog_see_all_empty_subtitle">جرّب قائمة أخرى أو عُد لاحقًا</string>
 
     <!-- LayoutSelectionScreen -->
-    <string name="layout_selection_welcome">مرحبًا بك في Nuvio</string>
+    <string name="layout_selection_welcome">مرحبًا بك في GAME FINDER + TV</string>
     <string name="layout_selection_subtitle">اختر تخطيط شاشتك الرئيسية</string>
     <string name="layout_selection_continue">متابعة</string>
 

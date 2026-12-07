@@ -33,9 +33,10 @@ object NuvioPrimitives {
     val green500 = Color(0xFF43A047)
     val green700 = Color(0xFF2E7D32)
     val green300 = Color(0xFF66BB6A)
-    val amber500 = Color(0xFFFB8C00)
-    val amber700 = Color(0xFFEF6C00)
-    val amber300 = Color(0xFFFFA726)
+    // GAME FINDER + TV: the Amber theme is the brand yellow.
+    val amber500 = Color(0xFFFFCC00)
+    val amber700 = Color(0xFFE6A800)
+    val amber300 = Color(0xFFFFE066)
     val rose500 = Color(0xFFD81B60)
     val rose700 = Color(0xFFC2185B)
     val rose300 = Color(0xFFEC407A)

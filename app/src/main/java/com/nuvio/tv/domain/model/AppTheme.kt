@@ -11,7 +11,7 @@ enum class AppTheme(val displayName: String) {
     OCEAN("Ocean"),
     VIOLET("Violet"),
     EMERALD("Emerald"),
-    AMBER("Amber"),
+    AMBER("Game Finder Yellow"),
     ROSE("Rose"),
     WHITE("White")
 }

@@ -513,7 +513,7 @@
     <string name="settings_advanced_subtitle">Performance, navigation, cache et diagnostics</string>
     <string name="experience_mode_essential">Essentiel</string>
     <string name="experience_mode_advanced">Avancé</string>
-    <string name="experience_mode_choose_title">Choisissez votre expérience Nuvio</string>
+    <string name="experience_mode_choose_title">Choisissez votre expérience GAME FINDER + TV</string>
     <string name="experience_mode_choose_subtitle">Commencez simplement ou débloquez toutes les options de personnalisation. Vous pouvez changer à tout moment.</string>
     <string name="experience_mode_essential_card_subtitle">Configuration ciblée, addons, bases de la lecture, Trakt et paramètres du compte.</string>
     <string name="experience_mode_advanced_card_subtitle">Tous les paramètres, contrôles de disposition, ordre des catalogues, collections, plugins et diagnostics.</string>
@@ -2469,7 +2469,7 @@
     <string name="catalog_see_all_empty_title">Aucun élément disponible</string>
     <string name="catalog_see_all_empty_subtitle">Essayez un autre catalogue ou revenez plus tard</string>
 
-    <string name="layout_selection_welcome">Bienvenue sur Nuvio</string>
+    <string name="layout_selection_welcome">Bienvenue sur GAME FINDER + TV</string>
     <string name="layout_selection_subtitle">Choisissez la disposition de votre écran d’accueil</string>
     <string name="layout_selection_continue">Continuer</string>
 

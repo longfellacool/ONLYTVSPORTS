@@ -397,7 +397,7 @@
 <string name="settings_advanced_subtitle">Netzwerkgeschwindigkeit testen</string>
     <string name="experience_mode_essential">Standard</string>
     <string name="experience_mode_advanced">Fortgeschritten</string>
-    <string name="experience_mode_choose_title">Wähle dein Nuvio-Erlebnis</string>
+    <string name="experience_mode_choose_title">Wähle dein GAME FINDER + TV-Erlebnis</string>
     <string name="experience_mode_choose_subtitle">Start simple or unlock every customization. You can switch anytime.</string>
     <string name="experience_mode_essential_card_subtitle">Focused setup, add-ons, playback basics, Trakt, and account settings.</string>
     <string name="experience_mode_advanced_card_subtitle">Full settings, layout controls, catalog order, collections, plug-ins, and diagnostics.</string>
@@ -1543,7 +1543,7 @@
     <string name="catalog_see_all_empty_subtitle">Versuchen Sie es mit einem anderen Katalog oder schauen Sie später noch einmal vorbei</string>
 
     <!-- LayoutSelectionScreen -->
-    <string name="layout_selection_welcome">Willkommen bei Nuvio</string>
+    <string name="layout_selection_welcome">Willkommen bei GAME FINDER + TV</string>
     <string name="layout_selection_subtitle">Wählen Sie Ihr Startbildschirm-Layout aus</string>
     <string name="layout_selection_continue">Weiter</string>
 

@@ -974,7 +974,7 @@
     <string name="catalog_see_all_empty_subtitle">Prova en annan katalog eller kom tillbaka senare</string>
 
     <!-- LayoutSelectionScreen -->
-    <string name="layout_selection_welcome">Välkommen till Nuvio</string>
+    <string name="layout_selection_welcome">Välkommen till GAME FINDER + TV</string>
     <string name="layout_selection_subtitle">Välj din hemskärmslayout</string>
     <string name="layout_selection_continue">Fortsätt</string>
 
@@ -1133,7 +1133,7 @@
     <string name="settings_advanced_subtitle">Kör nätverkshastighetstester</string>
     <string name="experience_mode_essential">Essentiell</string>
     <string name="experience_mode_advanced">Avancerad</string>
-    <string name="experience_mode_choose_title">Välj din Nuvio upplevelse</string>
+    <string name="experience_mode_choose_title">Välj din GAME FINDER + TV upplevelse</string>
     <string name="experience_mode_choose_subtitle">Börja enkelt eller lås upp alla anpassningsmöjligheter. Du kan ändra när som helst.</string>
     <string name="experience_mode_essential_card_subtitle">Grundläggande inställningar, tillägg, uppspelningsinställningar, Trakt och kontoinställningar.</string>
     <string name="experience_mode_advanced_card_subtitle">Alla inställningar, layoutanpassning, katalogordning, samlingar, plug-ins och diagnostik.</string>
