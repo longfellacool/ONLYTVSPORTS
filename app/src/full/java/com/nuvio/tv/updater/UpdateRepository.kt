@@ -21,6 +21,11 @@ class UpdateRepository @Inject constructor(
     private val okHttpClient: OkHttpClient
 ) {
 
+    private companion object {
+        /** Tag prefix of the phone/tablet app's releases. */
+        const val PHONE_TAG_PREFIX = "phone-"
+    }
+
     suspend fun getLatestUpdate(channel: UpdateChannel): Result<AppUpdate> {
         // Test builds are their own app: they update only from the tester-only service, never from
         // the public releases.
@@ -31,7 +36,17 @@ class UpdateRepository @Inject constructor(
             val owner = BuildConfig.GITHUB_OWNER
             val repo = BuildConfig.GITHUB_REPO
 
-            val releases = when (channel) {
+            val releases = if (BuildConfig.IS_PHONE_BUILD) {
+                // The phone/tablet app has its own releases, tagged "phone-v2.0.N" and never marked
+                // latest, so TV boxes never see them and TV releases never reach phones.
+                val response = gitHubReleaseApi.getReleases(owner = owner, repo = repo)
+                if (!response.isSuccessful) {
+                    error("GitHub API error: ${response.code()}")
+                }
+                (response.body() ?: error("Empty GitHub release response"))
+                    .filter { it.tagName.orEmpty().startsWith(PHONE_TAG_PREFIX) }
+                    .map { it.copy(tagName = it.tagName.orEmpty().removePrefix(PHONE_TAG_PREFIX)) }
+            } else when (channel) {
                 UpdateChannel.STABLE -> {
                     val response = gitHubReleaseApi.getLatestRelease(owner = owner, repo = repo)
                     if (!response.isSuccessful) {

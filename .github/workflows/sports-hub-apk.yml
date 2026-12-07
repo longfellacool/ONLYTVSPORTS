@@ -135,24 +135,51 @@ jobs:
     if: github.ref == 'refs/heads/sports-hub'
     runs-on: ubuntu-latest
     steps:
+      # The TV app and the phone/tablet app are released separately, so neither app is offered
+      # the other's update. TV: "v2.0.N", marked latest. Phone: "phone-v2.0.N", never latest.
+      # Put [phone only] or [tv only] in the commit message to release just one of them.
       - name: Collect the APKs
         uses: actions/download-artifact@v4
         with:
-          pattern: dist-*
           path: dist
-          merge-multiple: true
 
-      - name: Publish GitHub release
+      - name: Publish TV release
+        if: ${{ !contains(github.event.head_commit.message, '[phone only]') }}
         env:
           GH_TOKEN: ${{ github.token }}
           COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           VERSION_NAME="2.0.${GITHUB_RUN_NUMBER}"
-          ls -la dist
-          notes=$(printf '%s\n\n%s' "Sports Hub $VERSION_NAME" "${COMMIT_MESSAGE:-Manual build}" | sed '/^Co-Authored-By:/d;/^Claude-Session:/d')
-          gh release create "v$VERSION_NAME" dist/*.apk dist/*.tar.gz \
+          ls -la dist/dist-tv
+          notes=$(printf '%s\n\n%s' "Sports Hub $VERSION_NAME" "${COMMIT_MESSAGE:-Manual build}" | sed '/^Co-Authored-By:/d;/^Claude-Session:/d;s/ *\[tv only\]//')
+          gh release create "v$VERSION_NAME" dist/dist-tv/*.apk dist/dist-tv/*.tar.gz \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "Sports Hub $VERSION_NAME" \
             --notes "$notes" \
             --latest
+
+      - name: Publish phone/tablet release
+        if: ${{ !contains(github.event.head_commit.message, '[tv only]') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          VERSION_NAME="2.0.${GITHUB_RUN_NUMBER}"
+          ls -la dist/dist-phone
+          notes=$(printf '%s\n\n%s' "Game Finder phone/tablet app $VERSION_NAME" "${COMMIT_MESSAGE:-Manual build}" | sed '/^Co-Authored-By:/d;/^Claude-Session:/d;s/ *\[phone only\]//')
+          gh release create "phone-v$VERSION_NAME" dist/dist-phone/GameFinderPhone.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Game Finder Phone $VERSION_NAME" \
+            --notes "$notes" \
+            --latest=false
+          # A fixed download link for new installs:
+          # https://github.com/<owner>/<repo>/releases/download/phone-latest/GameFinderPhone.apk
+          gh release delete phone-latest --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create phone-latest dist/dist-phone/GameFinderPhone.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Game Finder Phone (newest)" \
+            --notes "Newest Game Finder phone/tablet app ($VERSION_NAME). Install link: https://github.com/$GITHUB_REPOSITORY/releases/download/phone-latest/GameFinderPhone.apk" \
+            --latest=false
