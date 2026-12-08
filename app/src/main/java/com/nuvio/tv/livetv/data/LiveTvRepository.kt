@@ -339,6 +339,40 @@ class LiveTvRepository @Inject constructor(
         return id
     }
 
+    /**
+     * Game Finder phone app login page: asks the provider whether an Xtream Codes login works,
+     * before it is saved. Null when the provider accepted it, else a plain-English reason.
+     */
+    suspend fun checkXtreamLogin(server: String, username: String, password: String): String? =
+        withContext(Dispatchers.IO) {
+            val base = PlaylistSource.cleanXtreamServer(server)
+            if (base.isBlank()) return@withContext "Enter your provider's server address."
+            val fromLink = PlaylistSource.credentialsFromLink(server)
+            val user = username.trim().ifBlank { fromLink?.first.orEmpty() }
+            val pass = password.trim().ifBlank { fromLink?.second.orEmpty() }
+            if (user.isBlank() || pass.isBlank()) return@withContext "Enter your username and password."
+            fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8")
+            runCatching {
+                val json = JSONObject(getText("$base/player_api.php?username=${enc(user)}&password=${enc(pass)}", DEFAULT_UA))
+                val ui = json.optJSONObject("user_info")
+                    ?: return@runCatching "That server didn't answer like an Xtream Codes provider. Check the address and port."
+                when {
+                    ui.has("auth") && ui.optInt("auth", 1) == 0 -> "Wrong username or password."
+                    ui.optString("status").equals("Expired", ignoreCase = true) -> "This account has expired. Contact your provider."
+                    ui.optString("status").equals("Banned", ignoreCase = true) ||
+                        ui.optString("status").equals("Disabled", ignoreCase = true) -> "This account is disabled. Contact your provider."
+                    else -> null
+                }
+            }.getOrElse { e ->
+                when (e) {
+                    is java.net.UnknownHostException -> "Couldn't find that server. Check the address."
+                    is java.net.SocketTimeoutException, is java.net.ConnectException -> "The server didn't respond. Check the address and port, or try again."
+                    is org.json.JSONException -> "That server didn't answer like an Xtream Codes provider. Check the address and port."
+                    else -> e.message?.takeIf { it.isNotBlank() } ?: "Couldn't log in. Try again."
+                }
+            }
+        }
+
     suspend fun addStalker(name: String, config: com.nuvio.stalker.StalkerConfig, importVod: Boolean = true, importLive: Boolean = true, useEmbeddedEpg: Boolean = true, epgUrl: String = ""): String {
         val id = UUID.randomUUID().toString()
         prefs.updatePlaylists { it + PlaylistSource(id, name.ifBlank { "Stalker portal" }, "",

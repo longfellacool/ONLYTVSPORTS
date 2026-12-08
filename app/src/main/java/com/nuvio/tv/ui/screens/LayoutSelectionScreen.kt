@@ -58,6 +58,16 @@ fun LayoutSelectionScreen(
     viewModel: LayoutSettingsViewModel = hiltViewModel(),
     onContinue: () -> Unit
 ) {
+    if (com.nuvio.tv.BuildConfig.IS_PHONE_BUILD) {
+        // Game Finder phone app: the first page is the welcome with the Xtream Codes login.
+        com.nuvio.tv.ui.screens.phone.PhoneLoginScreen(
+            onDone = {
+                viewModel.onEvent(LayoutSettingsEvent.SelectLayout(HomeLayout.MODERN))
+                onContinue()
+            }
+        )
+        return
+    }
     val uiState by viewModel.uiState.collectAsState()
     var selectedLayout by remember { mutableStateOf(HomeLayout.MODERN) }
     val continueFocusRequester = remember { FocusRequester() }
