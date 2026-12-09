@@ -42,6 +42,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
@@ -74,12 +77,21 @@ private val TextMain = Color(0xFFF5F5F5)
 private val TextSoft = Color(0xFFB8B8B8)
 private val ErrorRed = Color(0xFFFF6B5E)
 
+/** A yellow ring while a button has the TV remote's highlight. */
+@Composable
+private fun Modifier.focusRing(shape: androidx.compose.ui.graphics.Shape): Modifier {
+    var focused by androidx.compose.runtime.remember { mutableStateOf(false) }
+    return this
+        .onFocusChanged { focused = it.isFocused }
+        .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, shape)
+}
+
 data class PhoneLoginState(
     val checking: Boolean = false,
     val error: String? = null
 )
 
-/** Game Finder phone app: the Xtream Codes login on the first page. */
+/** Game Finder (phone and TV): the Xtream Codes login on the first page. */
 @HiltViewModel
 class PhoneLoginViewModel @Inject constructor(
     private val repository: LiveTvRepository,
@@ -103,7 +115,7 @@ class PhoneLoginViewModel @Inject constructor(
                 val host = runCatching { java.net.URI(com.nuvio.tv.livetv.model.PlaylistSource.cleanXtreamServer(server)).host }
                     .getOrNull().orEmpty()
                 repository.addXtream(
-                    name = host.ifBlank { "My TV" },
+                    name = if (com.nuvio.tv.BuildConfig.XTREAM_SERVER.isNotBlank()) "GAME FINDER + TV" else host.ifBlank { "My TV" },
                     server = server,
                     username = username,
                     password = password
@@ -133,12 +145,19 @@ fun PhoneLoginScreen(
     viewModel: PhoneLoginViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsState()
-    var server by rememberSaveable { mutableStateOf("") }
+    // The built-in server (BuildConfig.XTREAM_SERVER): then only a username and password are asked.
+    val builtInServer = com.nuvio.tv.BuildConfig.XTREAM_SERVER
+    var server by rememberSaveable { mutableStateOf(builtInServer) }
     var username by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val firstField = androidx.compose.runtime.remember { FocusRequester() }
+    if (!com.nuvio.tv.BuildConfig.IS_PHONE_BUILD) {
+        // TV: start with the remote's highlight on the first box.
+        androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { firstField.requestFocus() } }
+    }
     val canSubmit = server.isNotBlank() && username.isNotBlank() && password.isNotBlank() && !state.checking
 
     fun submit() {
@@ -211,22 +230,26 @@ fun PhoneLoginScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    "Use the Xtream Codes login from your provider.",
+                    if (builtInServer.isNotBlank()) "Enter the username and password you were given."
+                    else "Use the Xtream Codes login from your provider.",
                     color = TextSoft,
                     fontSize = 14.sp
                 )
                 Spacer(Modifier.height(14.dp))
 
+                if (builtInServer.isBlank()) {
+                    LoginField(
+                        value = server,
+                        onValueChange = { server = it; viewModel.clearError() },
+                        label = "Server URL",
+                        placeholder = "http://example.com:8080",
+                        keyboardType = KeyboardType.Uri,
+                        onNext = { focus.moveFocus(FocusDirection.Down) }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
                 LoginField(
-                    value = server,
-                    onValueChange = { server = it; viewModel.clearError() },
-                    label = "Server URL",
-                    placeholder = "http://example.com:8080",
-                    keyboardType = KeyboardType.Uri,
-                    onNext = { focus.moveFocus(FocusDirection.Down) }
-                )
-                Spacer(Modifier.height(10.dp))
-                LoginField(
+                    modifier = Modifier.focusRequester(firstField),
                     value = username,
                     onValueChange = { username = it; viewModel.clearError() },
                     label = "Username",
@@ -264,7 +287,8 @@ fun PhoneLoginScreen(
                     enabled = canSubmit,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp),
+                        .height(52.dp)
+                        .focusRing(RoundedCornerShape(26.dp)),
                     shape = RoundedCornerShape(26.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Yellow,
@@ -289,7 +313,9 @@ fun PhoneLoginScreen(
                 TextButton(
                     onClick = onDone,
                     enabled = !state.checking,
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .focusRing(RoundedCornerShape(20.dp))
                 ) {
                     Text("Skip for now", color = TextSoft, fontSize = 15.sp)
                 }
@@ -301,6 +327,7 @@ fun PhoneLoginScreen(
 @Composable
 private fun LoginField(
     value: String,
+    modifier: Modifier = Modifier,
     onValueChange: (String) -> Unit,
     label: String,
     keyboardType: KeyboardType,
@@ -336,6 +363,6 @@ private fun LoginField(
             focusedContainerColor = Color(0xFF0E0E0E),
             unfocusedContainerColor = Color(0xFF0E0E0E)
         ),
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     )
 }

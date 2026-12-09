@@ -2187,7 +2187,7 @@ internal fun LiveTvSettingsContent(
             title = context.getString(R.string.iptv_settings_add_xtream_codes_login_2),
             fields = listOf(
                 FormField(context.getString(R.string.iptv_settings_name), context.getString(R.string.iptv_settings_my_provider)),
-                FormField(context.getString(R.string.iptv_settings_server), "host:port", defaultHttp = true),
+                FormField(context.getString(R.string.iptv_settings_server), "host:port", initial = com.nuvio.tv.BuildConfig.XTREAM_SERVER, defaultHttp = true),
                 FormField(context.getString(R.string.iptv_settings_username), ""),
                 FormField(context.getString(R.string.iptv_settings_password), ""),
                 FormField(context.getString(R.string.iptv_settings_guide_link_optional), "http://…/epg.xml.gz")

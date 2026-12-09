@@ -1023,7 +1023,8 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
                     val openOnRoute = remember { com.nuvio.tv.livetv.startup.StartPage.cachedRoute(this@MainActivity) }
                     val startDestination = when {
                         // Game Finder phone app: straight to its welcome/login page.
-                        needsExperienceSelection && !BuildConfig.IS_PHONE_BUILD -> Screen.ExperienceModeSelection.route
+                        needsExperienceSelection && !BuildConfig.IS_PHONE_BUILD && BuildConfig.XTREAM_SERVER.isBlank() ->
+                            Screen.ExperienceModeSelection.route
                         layoutChosen -> Screen.Sports.route // Sports Hub: open on Game Finder
                         else -> Screen.LayoutSelection.route
                     }

@@ -38,7 +38,7 @@ internal object LiveDns {
     }
 
     /** True when the user picked Cloudflare or Google. */
-    fun chosen(): Boolean = ForkDns.choice != DnsChoice.SYSTEM
+    fun chosen(): Boolean = ForkDns.choice != DnsChoice.SYSTEM || ForkDns.hasPinnedHosts
 
     fun notFound(error: Throwable?): Boolean {
         var e = error

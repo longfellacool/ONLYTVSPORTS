@@ -104,7 +104,53 @@ object ForkDns {
         return host.lowercase().takeIf { it.isNotEmpty() }
     }
 
-    private fun lookup(retryFor: (String) -> Boolean): Dns = ForkDnsLookup(
+    /**
+     * Server names that always go to a fixed address (BuildConfig.PINNED_HOSTS), whatever the
+     * DNS setting, the network's own DNS or the VPN says: the built-in IPTV server.
+     */
+    private val pinned: Map<String, List<InetAddress>> by lazy {
+        com.nuvio.tv.BuildConfig.PINNED_HOSTS.split(';').mapNotNull { entry ->
+            val host = entry.substringBefore('=').trim().lowercase()
+            val ips = entry.substringAfter('=', "").split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            if (host.isEmpty() || ips.isEmpty()) return@mapNotNull null
+            // Literal IP addresses: no lookup happens here.
+            val addresses = ips.mapNotNull { ip -> runCatching { InetAddress.getByAddress(host, InetAddress.getByName(ip).address) }.getOrNull() }
+            if (addresses.isEmpty()) null else host to addresses
+        }.toMap()
+    }
+
+    /** True when the app has built-in server addresses. */
+    val hasPinnedHosts: Boolean get() = pinned.isNotEmpty()
+
+    /** The fixed address for [host], or null. */
+    fun pinnedFor(host: String): List<InetAddress>? = pinned[host.trim().lowercase()]
+
+    /**
+     * [url] with a pinned server name swapped for its address, for players that look names up
+     * themselves (mpv). Other URLs are returned as they are.
+     */
+    fun pinUrl(url: String): String {
+        if (pinned.isEmpty()) return url
+        val host = hostOf(url) ?: return url
+        val address = pinned[host]?.firstOrNull()?.hostAddress ?: return url
+        val scheme = url.substringBefore("://")
+        val rest = url.substringAfter("://")
+        val authorityEnd = rest.indexOfFirst { it == '/' || it == '?' || it == '#' }.let { if (it < 0) rest.length else it }
+        val authority = rest.substring(0, authorityEnd)
+        val userInfo = authority.substringBeforeLast('@', "").let { if (it.isEmpty()) "" else "$it@" }
+        val hostPort = authority.substringAfterLast('@')
+        val port = hostPort.substringAfter(':', "").let { if (it.isEmpty()) "" else ":$it" }
+        return "$scheme://$userInfo$address$port${rest.substring(authorityEnd)}"
+    }
+
+    private fun lookup(retryFor: (String) -> Boolean): Dns {
+        val inner = lookupWithoutPins(retryFor)
+        return object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> = pinnedFor(hostname) ?: inner.lookup(hostname)
+        }
+    }
+
+    private fun lookupWithoutPins(retryFor: (String) -> Boolean): Dns = ForkDnsLookup(
         retryFor, { choice }, ::vpnIsOn, ::cached, ::resolve,
         report = { host, service ->
             if (reported.add(host)) LiveTvLoadReport.add(

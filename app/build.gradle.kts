@@ -202,6 +202,10 @@ android {
         buildConfigField("String", "GITHUB_OWNER", "\"longfellacool\"")
         buildConfigField("String", "GITHUB_REPO", "\"ONLYTVSPORTS\"")
         buildConfigField("boolean", "IS_PHONE_BUILD", gameFinderPhone.toString())
+        // Built-in IPTV (Xtream Codes) server: the login only asks for a username and password.
+        buildConfigField("String", "XTREAM_SERVER", "\"http://ezpz928.com:826\"")
+        // Server names the app always sends to a fixed address, whatever DNS says ("name=ip;…").
+        buildConfigField("String", "PINNED_HOSTS", "\"ezpz928.com=152.233.94.39\"")
         manifestPlaceholders["tvLauncherCategory"] =
             if (gameFinderPhone) "android.intent.category.DEFAULT" else "android.intent.category.LEANBACK_LAUNCHER"
     }

@@ -58,8 +58,8 @@ fun LayoutSelectionScreen(
     viewModel: LayoutSettingsViewModel = hiltViewModel(),
     onContinue: () -> Unit
 ) {
-    if (com.nuvio.tv.BuildConfig.IS_PHONE_BUILD) {
-        // Game Finder phone app: the first page is the welcome with the Xtream Codes login.
+    if (com.nuvio.tv.BuildConfig.IS_PHONE_BUILD || com.nuvio.tv.BuildConfig.XTREAM_SERVER.isNotBlank()) {
+        // Game Finder: the first page is the welcome with the Xtream Codes login.
         com.nuvio.tv.ui.screens.phone.PhoneLoginScreen(
             onDone = {
                 viewModel.onEvent(LayoutSettingsEvent.SelectLayout(HomeLayout.MODERN))

@@ -98,7 +98,8 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         }
     }
 
-    fun setMedia(url: String, headers: Map<String, String>, startPositionMs: Long = 0L) {
+    fun setMedia(mediaUrl: String, headers: Map<String, String>, startPositionMs: Long = 0L) {
+        val url = com.nuvio.tv.livetv.data.ForkDns.pinUrl(mediaUrl)
         playbackFailure.set(null)
         ensureInitialized()
         val requestKey = buildMediaRequestKey(url = url, headers = headers) +
@@ -176,7 +177,8 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         mpv.command("loadfile", url, "replace", LOADFILE_DEFAULT_INDEX, options)
     }
 
-    fun setMediaUsingLoadfile(url: String, headers: Map<String, String>) {
+    fun setMediaUsingLoadfile(mediaUrl: String, headers: Map<String, String>) {
+        val url = com.nuvio.tv.livetv.data.ForkDns.pinUrl(mediaUrl)
         ensureInitialized()
         val requestKey = buildMediaRequestKey(url = url, headers = headers)
         applyHeaders(headers)
