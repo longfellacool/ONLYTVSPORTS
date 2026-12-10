@@ -51,6 +51,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -286,6 +287,8 @@ data class DrawerItem(
 
 /** Live TV fork: the menu entry that holds Guide, On Demand and Recordings. */
 internal const val LIVE_TV_GROUP_ROUTE = "livetv_menu_group"
+/** Game Finder phone app: the menu's "Exit app" entry (not a page). */
+internal const val EXIT_APP_ROUTE = "exit_app"
 
 private data class MainUiPrefs(
     val theme: AppTheme = AppTheme.AMBER,
@@ -1395,6 +1398,15 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
                                     pinnedBottom = true
                                 )
                             )
+                            // Game Finder phone app: a way out of the app from the menu.
+                            if (BuildConfig.IS_PHONE_BUILD) add(
+                                DrawerItem(
+                                    route = EXIT_APP_ROUTE,
+                                    label = "Exit app",
+                                    icon = Icons.AutoMirrored.Filled.ExitToApp,
+                                    pinnedBottom = true
+                                )
+                            )
                         }
                     }
                     // Live TV fork: Recordings belongs to Live TV in the menu.
@@ -1412,7 +1424,21 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
                             backPressedOnce = false
                         }
                     }
-                    val handleExitApp: () -> Unit = {
+                    // Game Finder phone app: leaving asks first, in a box with Exit / Stay buttons.
+                    var showPhoneExitDialog by remember { mutableStateOf(false) }
+                    if (showPhoneExitDialog) {
+                        com.nuvio.tv.ui.screens.phone.PhoneExitDialog(
+                            onExit = {
+                                showPhoneExitDialog = false
+                                finishAffinity()
+                                finishAndRemoveTask()
+                            },
+                            onStay = { showPhoneExitDialog = false }
+                        )
+                    }
+                    val handleExitApp: () -> Unit = if (BuildConfig.IS_PHONE_BUILD) {
+                        { showPhoneExitDialog = true }
+                    } else ({
                         if (!confirmExitEnabled || backPressedOnce) {
                             finishAffinity()
                             finishAndRemoveTask()
@@ -1424,7 +1450,7 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
                             backPressedOnce = true
                             Toast.makeText(this@MainActivity, getString(R.string.confirm_exit_toast), Toast.LENGTH_SHORT).show()
                         }
-                    }
+                    })
 
                     val updateViewModel: UpdateViewModel = hiltViewModel(this@MainActivity)
                     val updateState by updateViewModel.uiState.collectAsState()
@@ -1845,6 +1871,9 @@ private fun LegacySidebarScaffold(
 
 
     BackHandler(enabled = currentRoute in rootRoutes && drawerState.currentValue == DrawerValue.Closed) {
+        // Game Finder phone app: Back on a menu page asks to leave (the menu closes itself as
+        // soon as a finger is used, so opening it here kept Back going round in a circle).
+        if (BuildConfig.IS_PHONE_BUILD) { onExitApp(); return@BackHandler }
         pendingSidebarFocusRequest = true
         drawerState.setValue(DrawerValue.Open)
     }
@@ -2037,7 +2066,8 @@ private fun LegacySidebarScaffold(
                                     expanded = isExpanded,
                                     badge = item.badge,
                                     trailingIcon = null,
-                                    onClick = {
+                                    onClick = onClick@{
+                                        if (item.route == EXIT_APP_ROUTE) { onExitApp(); return@onClick }
                                         keyboardController?.hide()
                                         onNavigate(item.route)
                                         navigateToDrawerRoute(
@@ -2186,10 +2216,11 @@ private fun LegacySidebarScaffold(
                 LocalRootContentInset provides rootContentInset,
                 LocalForkPageInset provides forkPageInset,
                 LocalContentFocusRequester provides contentFocusRequester,
-                LocalOpenSidebar provides {
+                // Game Finder phone app: pages open the menu with Back; there, Back asks to leave.
+                LocalOpenSidebar provides if (BuildConfig.IS_PHONE_BUILD) onExitApp else ({
                     pendingSidebarFocusRequest = true
                     drawerState.setValue(DrawerValue.Open)
-                }
+                })
             ) {
                 NuvioNavHost(
                     navController = navController,
@@ -2421,6 +2452,8 @@ private fun ModernSidebarScaffold(
     }
 
     BackHandler(enabled = currentRoute in rootRoutes && !isSidebarExpanded && !sidebarCollapsePending) {
+        // Game Finder phone app: Back on a menu page asks to leave (see the other sidebar).
+        if (BuildConfig.IS_PHONE_BUILD) { onExitApp(); return@BackHandler }
         isSidebarExpanded = true
         sidebarCollapsePending = false
         pendingSidebarFocusRequest = true
@@ -2660,11 +2693,12 @@ private fun ModernSidebarScaffold(
             CompositionLocalProvider(
                 LocalSidebarExpanded provides isSidebarExpanded,
                 LocalContentFocusRequester provides contentFocusRequester,
-                LocalOpenSidebar provides {
+                // Game Finder phone app: pages open the menu with Back; there, Back asks to leave.
+                LocalOpenSidebar provides if (BuildConfig.IS_PHONE_BUILD) onExitApp else ({
                     isSidebarExpanded = true
                     sidebarCollapsePending = false
                     pendingSidebarFocusRequest = true
-                }
+                })
             ) {
                 NuvioNavHost(
                     navController = navController,
@@ -2778,6 +2812,7 @@ private fun ModernSidebarScaffold(
                         drawerItemFocusRequesters = drawerItemFocusRequesters,
                         onDrawerItemFocused = { focusedDrawerIndex = it },
                         onDrawerItemClick = click@{ targetRoute ->
+                            if (targetRoute == EXIT_APP_ROUTE) { onExitApp(); return@click }
                             // Live TV fork: Live TV opens its list; its "‹ Live TV" row goes back.
                             if (targetRoute == LIVE_TV_GROUP_ROUTE) {
                                 if (drawerItems.none { it.isGroup && it.groupOpen }) pendingLiveTvListFocus = true

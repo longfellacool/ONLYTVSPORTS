@@ -884,7 +884,9 @@ private fun SportsHub(
     // button in the top bar); the next opens the menu.
     val topBarState = rememberLazyListState()
     val topBarScope = androidx.compose.runtime.rememberCoroutineScope()
-    BackHandler(enabled = !sidebarOpen) {
+    // Game Finder phone app: not used there; Back goes straight to "Exit app?" (a finger moves
+    // the highlight, and the menu closes itself, so this kept Back going round in a circle).
+    BackHandler(enabled = !sidebarOpen && !com.nuvio.tv.BuildConfig.IS_PHONE_BUILD) {
         if (topBarFocused) { openSidebar(); return@BackHandler }
         topBarScope.launch {
             // The page's button scrolled off the bar's end (a sport far along): bring it back first.
