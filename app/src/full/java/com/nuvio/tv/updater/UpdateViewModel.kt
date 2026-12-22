@@ -48,6 +48,8 @@ data class UpdateUiState(
     /** Updates the user installs carry dex metadata; off sends them through the system installer screen. */
     val optimizeDuringInstall: Boolean = false,
     val optimizeDuringInstallSupported: Boolean = ApkInstaller.supportsDexMetadata,
+    /** Asks before the first optimized install since the setting was turned on, as the app closes with nothing on screen. */
+    val showOptimizedInstallNotice: Boolean = false,
     /** Release installed automatically since the last launch, shown in the banner until dismissed. */
     val installedUpdate: AppUpdate? = null
 )
@@ -63,6 +65,7 @@ class UpdateViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(UpdateUiState())
     val uiState: StateFlow<UpdateUiState> = _uiState.asStateFlow()
     private var updateCheckJob: Job? = null
+    private var downloadJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -107,19 +110,20 @@ class UpdateViewModel @Inject constructor(
             }
 
             val dismissedTag = updatePreferences.ignoredTag.first()
-            val result = updateRepository.getLatestUpdate(channel)
+            val result = updateRepository.getLatestUpdate(channel, manual = force)
             currentCoroutineContext().ensureActive()
             updatePreferences.setLastCheckAtMs(System.currentTimeMillis())
 
             result
                 .onSuccess { update ->
-                    val remoteNewer = VersionUtils.isRemoteNewer(update.tag, BuildConfig.VERSION_NAME)
+                    val remoteNewer = downloadStore.isNewer(update.tag) ||
+                        (force && channel == UpdateChannel.STABLE && update.returnsToStable)
                     val downloadedFile = if (remoteNewer) downloadStore.downloadedFileFor(update) else null
                     // The release just installed carries the notes the "updated" banner can show.
                     val installedUpdate = _uiState.value.installedUpdate?.let { installed ->
                         if (installed.tag == update.tag) update else installed
                     }
-                    if (remoteNewer && downloadedFile == null && update.tag != dismissedTag && !BuildConfig.IS_DEBUG_BUILD) {
+                    if (remoteNewer && !update.returnsToStable && downloadedFile == null && update.tag != dismissedTag && !BuildConfig.IS_DEBUG_BUILD) {
                         UpdateJobService.scheduleCheckNow(context, manual = force)
                     }
                     val shouldShow = UpdateBannerPolicy.shouldShow(
@@ -234,10 +238,12 @@ class UpdateViewModel @Inject constructor(
         if (state.updateChannel == channel) return
 
         updateCheckJob?.cancel()
+        downloadJob?.cancel()
         UpdateJobService.cancelIdleInstall(context)
         _uiState.update {
             it.copy(
                 updateChannel = channel,
+                showOptimizedInstallNotice = false,
                 isChecking = false,
                 update = null,
                 isUpdateAvailable = false,
@@ -251,8 +257,9 @@ class UpdateViewModel @Inject constructor(
             )
         }
         viewModelScope.launch {
-            downloadStore.clear()
             updatePreferences.setUpdateChannel(channel)
+            downloadStore.clear()
+            if (_uiState.value.updateChannel != channel) return@launch
             if (!BuildConfig.IS_DEBUG_BUILD) {
                 checkForUpdates(force = true, showNoUpdateFeedback = false)
             }
@@ -262,7 +269,8 @@ class UpdateViewModel @Inject constructor(
     fun downloadUpdate() {
         val update = _uiState.value.update ?: return
 
-        viewModelScope.launch {
+        downloadJob?.cancel()
+        downloadJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isDownloading = true,
@@ -282,6 +290,8 @@ class UpdateViewModel @Inject constructor(
                 }
             }
 
+            currentCoroutineContext().ensureActive()
+            if (_uiState.value.update != update) return@launch
             result
                 .onSuccess { file ->
                     _uiState.update {
@@ -332,17 +342,43 @@ class UpdateViewModel @Inject constructor(
         val useSystemInstaller = !ApkInstaller.supportsDexMetadata || !_uiState.value.optimizeDuringInstall
         viewModelScope.launch(Dispatchers.IO) {
             if (useSystemInstaller) {
-                runCatching { ApkInstaller.launchSystemInstaller(context, apkFile) }
-                    .onFailure { error -> Log.w(TAG, "System installer failed", error) }
+                launchSystemInstaller(apkFile)
+                return@launch
+            }
+            if (!updatePreferences.optimizedInstallNoticeShown.first()) {
+                _uiState.update { it.copy(showOptimizedInstallNotice = true) }
                 return@launch
             }
             runCatching { ApkInstaller.install(context, apkFile, background = false) }
                 .onFailure {
                     Log.w(TAG, "Session install failed, falling back to the system installer", it)
-                    runCatching { ApkInstaller.launchSystemInstaller(context, apkFile) }
-                        .onFailure { error -> Log.w(TAG, "System installer failed", error) }
+                    launchSystemInstaller(apkFile)
                 }
         }
+    }
+
+    fun confirmOptimizedInstall() {
+        _uiState.update { it.copy(showOptimizedInstallNotice = false) }
+        viewModelScope.launch {
+            updatePreferences.setOptimizedInstallNoticeShown()
+            installUpdateOrRequestPermission()
+        }
+    }
+
+    // Leaves the setting on, so the notice comes back with the next update.
+    fun installWithSystemInstaller() {
+        _uiState.update { it.copy(showOptimizedInstallNotice = false) }
+        val apkFile = _uiState.value.downloadedApkPath?.let(::File) ?: return
+        viewModelScope.launch(Dispatchers.IO) { launchSystemInstaller(apkFile) }
+    }
+
+    fun dismissOptimizedInstallNotice() {
+        _uiState.update { it.copy(showOptimizedInstallNotice = false) }
+    }
+
+    private fun launchSystemInstaller(apkFile: File) {
+        runCatching { ApkInstaller.launchSystemInstaller(context, apkFile) }
+            .onFailure { error -> Log.w(TAG, "System installer failed", error) }
     }
 
     // Shows the "updated" banner once after the idle job installed a release, then forgets it.

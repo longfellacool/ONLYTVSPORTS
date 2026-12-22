@@ -59,15 +59,18 @@ import androidx.media3.session.MediaSession
 import com.nuvio.tv.core.player.MovieStartupStep
 import com.nuvio.tv.core.player.MovieStartupTrace
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.nuvio.tv.core.util.withAppLocale
 import com.nuvio.tv.data.watchstats.WatchActivity
 import com.nuvio.tv.data.watchstats.WatchStatsRepository
@@ -125,6 +128,7 @@ class PlayerRuntimeController(
 
     /** Resolved once so every `context.getString(...)` here follows the app language. */
     internal val context: Context = context.withAppLocale()
+    internal val webhookSession = PlayerWebhookSession(scope)
     internal val watchStatsSession = WatchStatsSession(watchStatsRepository, scope)
     internal var watchStatsActivity: WatchActivity? = null
     // MPV keeps reporting the previous file while a replacement is being resolved.
@@ -244,6 +248,7 @@ class PlayerRuntimeController(
     internal var currentVideoWidth: Int? = null
     internal var currentVideoHeight: Int? = null
     internal var currentVideoBitrate: Int? = null
+    @Volatile
     internal var currentStreamUrl: String
     internal var reportedServerUrl: String? = null
     internal var serverAudioChosenByUser = false
@@ -251,6 +256,12 @@ class PlayerRuntimeController(
     internal var currentStreamCacheKey: String? = null
     internal var currentStreamMimeType: String?
     internal var currentHeaders: Map<String, String>
+    // ClearKey DRM pairs of the current stream (`kid:key,kid:key`, hex).
+    internal var currentClearKeys: String? = navigationArgs.clearKeys
+
+    // libmpv decrypts ClearKey DASH and MP4 through FFmpeg, but FFmpeg's HLS demuxer takes no keys.
+    internal val clearKeysNeedExoPlayer: Boolean
+        get() = currentClearKeys != null && currentStreamMimeType == androidx.media3.common.MimeTypes.APPLICATION_M3U8
     internal var streamSubtitles: List<Subtitle> = emptyList()
 
     init {
@@ -262,7 +273,8 @@ class PlayerRuntimeController(
         currentStreamMimeType = PlayerMediaSourceFactory.inferMimeType(
             url = initialPlaybackRequest.url,
             filename = currentFilename,
-            responseHeaders = currentStreamResponseHeaders
+            responseHeaders = currentStreamResponseHeaders,
+            declaredType = navigationArgs.streamType
         )
         currentHeaders = initialPlaybackRequest.headers
         streamSubtitles = StreamSidecarSubtitles.forUrl(initialStreamUrl)
@@ -294,6 +306,7 @@ class PlayerRuntimeController(
     fun getCurrentHeaders(): Map<String, String> = currentHeaders
 
     fun stopAndRelease() {
+        webhookSession.stop()
         movieStartupAttempt?.mark(MovieStartupStep.STOP)
         releaseProcessWideReferences()
         leavePartyPlayback()
@@ -445,6 +458,7 @@ class PlayerRuntimeController(
         _playbackTimeline.value = PlaybackTimelineState()
     }
 
+    @Volatile
     internal var _exoPlayer: ExoPlayer? = null
     val exoPlayer: ExoPlayer?
         get() = _exoPlayer
@@ -473,13 +487,29 @@ class PlayerRuntimeController(
     internal var hideSubtitleDelayOverlayJob: Job? = null
     internal var subtitleAutoSyncLoadJob: Job? = null
     internal var automaticSubtitleSyncJob: Job? = null // AutoSync hook
+    internal var autoSyncRunIdCounter: Long = 0L // AutoSync hook
+    @Volatile
+    internal var autoSyncPlaybackGeneration: Long = 0L // AutoSync hook
+    @Volatile
+    internal var autoSyncUserIntentGeneration: Long = 0L // AutoSync hook
+    internal var activeMpvAutoSyncTrackId: Int? = null // AutoSync hook
+    internal var activeLibassAutoSyncTrackId: String? = null // AutoSync hook
     /** mpv: the add-on subtitle download and sub-add in flight, which AutoSync lets land first. */
     internal var mpvAddonSubtitleSelectionJob: Job? = null // AutoSync hook
     /** ExoPlayer sidecar path: external addon cues without setMediaSource (preserves buffer). */
     internal var sidecarSubtitleJob: Job? = null
+    @Volatile
+    internal var libassAddonSubtitleJob: Job? = null
+    /** ExoPlayer libass external-track path: active add-on ASS/SSA URL loaded via AssHandler.setExternalTrack. */
+    @Volatile
+    internal var activeLibassExternalSubtitleKey: String? = null
     internal var sidecarGenerationCounter: Long = 0L // AutoSync hook
     internal var activeSidecarGeneration: Long = 0L // AutoSync hook
+    @Volatile
     internal var activeSidecarSubtitleKey: String? = null
+    /** Original un-retimed cues for the active sidecar URL so repeated upgrades never double-retime. */
+    internal var sidecarOriginalTimedCues: List<androidx.media3.extractor.text.CuesWithTiming> = emptyList() // AutoSync hook
+    internal var sidecarOriginalSubtitleKey: String? = null // AutoSync hook
     internal var sidecarTimedCues: List<androidx.media3.extractor.text.CuesWithTiming> = emptyList()
         set(value) {
             field = value
@@ -569,6 +599,7 @@ class PlayerRuntimeController(
     internal var nextEpisodePreloadTriggered: Boolean = false
     internal var userPausedManually = false
 
+    @Volatile
     internal var isInBackground: Boolean = false
     internal var releaseDecoderOnBackground: Boolean = false
     internal var pendingBackgroundCrashRecovery: Boolean = false
@@ -614,6 +645,7 @@ class PlayerRuntimeController(
     internal var startupEngineFailoverTriggered: Boolean = false
     internal var runtimeInternalPlayerEngineOverride: InternalPlayerEngine? = null
     internal var resolvedAutoPlayerEngine: InternalPlayerEngine? = null
+    @Volatile
     internal var currentInternalPlayerEngine: InternalPlayerEngine = InternalPlayerEngine.EXOPLAYER
     internal var streamAutoPlayModeSetting: StreamAutoPlayMode = StreamAutoPlayMode.MANUAL
     internal var streamAutoPlayFallbackActive: Boolean = false
@@ -690,6 +722,7 @@ class PlayerRuntimeController(
     internal var mpvChaptersStreamUrl: String? = null
     internal var exoChapterLoadJob: Job? = null
     internal val mpvTrackRefreshGate = MpvTrackRefreshGate()
+    internal val mpvChapterRefreshGate = MpvTrackRefreshGate()
     internal var pendingMpvHardRestartOnNextAttach: Boolean = false
     internal var mpvEventRelay: MpvEventRelay? = null
     internal var mpvEventRelayEpoch: Long = 0
@@ -701,6 +734,9 @@ class PlayerRuntimeController(
     internal var mpvActivePlaylistEntryId: Long? = null
     internal var mpvLastFileError: String? = null
     internal var mpvErrorRecoveryArmed: Boolean = false
+    internal var mpvFallbackUserAgentRetried: Boolean = false
+    internal var mpvLastRequestedStartPositionMs: Long = 0L
+    internal var mpvLastRequestedStartPercent: Float? = null
     internal var mpvStableProgressResetJob: Job? = null
     @Volatile internal var mpvLastErrorLogLine: String? = null
     internal val mpvErrorHandlingInProgress = AtomicBoolean(false)
@@ -725,6 +761,9 @@ class PlayerRuntimeController(
             }
         }
     internal var pendingResumeProgress: WatchProgress? = null
+    internal var heldPercentResumeFrameRelease: (() -> Unit)? = null
+    internal val autoSyncOverrides = mutableMapOf<String, AutoSyncOverride>()
+    internal var subtitleBeforeToggleOff: SubtitleBeforeToggleOff? = null
     internal var hasRetriedCurrentStreamAfter416: Boolean = false
     internal var isReleasingPlayer: Boolean = false
     internal var cachedDecoderPriority: Int = 1
@@ -830,6 +869,7 @@ class PlayerRuntimeController(
     internal var currentVideoTrackIsLikelyVc1: Boolean = false
     internal var currentVideoTrackMimeType: String? = null
     internal var currentVideoTrackCodecs: String? = null
+    internal var currentVideoDecoderName: String? = null
     internal var currentVideoTrackWidth: Int = 0
     internal var currentVideoTrackHeight: Int = 0
     internal var currentVideoTrackBitrate: Int = -1
@@ -900,17 +940,21 @@ class PlayerRuntimeController(
 
     private fun observeStreamBadgeSettings() {
         scope.launch {
-            streamBadgeSettingsDataStore.settings.collect { settings ->
+            streamBadgeSettingsDataStore.settings.collectLatest { settings ->
+                // Optional badge rules can be expensive to compile on older TVs.
+                val filters = if (settings.showInPlayer) {
+                    withContext(Dispatchers.Default) {
+                        StreamBadgeMatcher.compile(settings.rules.forPlayer(settings.playerBadgeSource))
+                    }
+                } else {
+                    emptyList()
+                }
                 _uiState.update {
                     it.copy(
                         showFileSizeBadges = settings.showFileSizeBadges,
                         showAddonLogo = settings.showAddonLogo,
                         streamBadgePlacement = settings.badgePlacement,
-                        playerBadgeFilters = if (settings.showInPlayer) {
-                            StreamBadgeMatcher.compile(settings.rules.forPlayer(settings.playerBadgeSource))
-                        } else {
-                            emptyList()
-                        }
+                        playerBadgeFilters = filters
                     )
                 }
             }
@@ -918,6 +962,7 @@ class PlayerRuntimeController(
     }
 
     fun onCleared() {
+        webhookSession.stop()
         releaseProcessWideReferences()
         playerSession.close()
         stopServerPlayback()

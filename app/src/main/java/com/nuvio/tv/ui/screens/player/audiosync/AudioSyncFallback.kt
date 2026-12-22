@@ -29,9 +29,13 @@ import com.nuvio.tv.ui.screens.player.updateMpvAvailableTracks
 import com.nuvio.tv.ui.screens.player.autosync.AutomaticSubtitleSync
 import com.nuvio.tv.ui.screens.player.autosync.AutoSyncState
 import com.nuvio.tv.ui.screens.player.autosync.AutoSyncSyncedSubtitle
+import com.nuvio.tv.ui.screens.player.autosync.AutoSyncDetails
+import com.nuvio.tv.ui.screens.player.autosync.AutoSyncSegment
+import com.nuvio.tv.ui.screens.player.autosync.AutoSyncVia
 import com.nuvio.tv.ui.screens.player.commitPreparedSidecarSubtitle
 import com.nuvio.tv.ui.screens.player.currentSidecarGenerationFor
 import com.nuvio.tv.ui.screens.player.parseSidecarTimedCuesRobust
+import com.nuvio.tv.ui.screens.player.playingSubtitleEpisode
 import com.nuvio.tv.ui.screens.player.rememberAddonSubtitleSelection
 import com.nuvio.tv.ui.screens.player.setSubtitleDelayMs
 import com.nuvio.tv.ui.screens.player.audiosync.asr.AsrModel
@@ -104,9 +108,10 @@ internal class AudioSyncFallback private constructor(
     private var pendingStatus: AudioSyncStatus? = null
     private var statusRun: AutoSyncSyncedSubtitle.Status? = null
 
-    /** Playback time the current takeover has gone without any mapping. */
+    /** Playback time the current takeover has gone without any confirmed mapping. */
     private var unmatchedPlayedMs = 0L
     private var unmatchedReported = false
+    private var lockConfirmed = false
 
     private val trackListener = object : Player.Listener {
         override fun onTracksChanged(tracks: Tracks) {
@@ -124,7 +129,7 @@ internal class AudioSyncFallback private constructor(
         controller.setSpotSource(
             forSourceKey = sourceUrl,
             url = sourceUrl,
-            dataSourceFactory = PlayerPlaybackNetworking.createDataSourceFactory(appContext, runtime.currentHeaders),
+            dataSourceFactory = PlayerPlaybackNetworking.createDataSourceFactory(appContext, runtime.currentHeaders, recordVpnMedia = false),
             extractorsFactory = DefaultExtractorsFactory(),
             localEngine = runtime._uiState.value.isTorrentStream || isLoopback(sourceUrl),
         )
@@ -160,7 +165,7 @@ internal class AudioSyncFallback private constructor(
             armed = true
             val type = runtime.contentType
             val videoId = runtime.videoId
-            if (!type.isNullOrBlank() && !videoId.isNullOrBlank()) controller.setContent(type, videoId)
+            if (!type.isNullOrBlank() && !videoId.isNullOrBlank()) controller.setContent(type, videoId, runtime.playingSubtitleEpisode())
         }
         // As on the phone, subtitles listed after AutoSync started join the search too.
         candidatesJob = scope.launch {
@@ -212,7 +217,7 @@ internal class AudioSyncFallback private constructor(
             return false
         }
         takeOverJob?.cancel()
-        statusRun = AutoSyncSyncedSubtitle.start(url)
+        statusRun = AutoSyncSyncedSubtitle.start(url, AutoSyncVia.AUDIO)
         if (isMpv) {
             takeOverJob = scope.launch { takeOverMpv(url) }
             return true
@@ -233,6 +238,7 @@ internal class AudioSyncFallback private constructor(
             appliedModel = null
             unmatchedPlayedMs = 0L
             unmatchedReported = false
+            lockConfirmed = false
             startTicker()
             SyncLog.i("AutoSync kept the original timing of $url; syncing it to the audio")
             controller.startSession(url, cues)
@@ -254,6 +260,7 @@ internal class AudioSyncFallback private constructor(
         appliedModel = null
         unmatchedPlayedMs = 0L
         unmatchedReported = false
+        lockConfirmed = false
         startTicker()
         SyncLog.i("AutoSync kept the original timing of $url on mpv; syncing it to sampled audio")
         controller.startSession(url, cues)
@@ -262,7 +269,11 @@ internal class AudioSyncFallback private constructor(
     private suspend fun downloadCues(url: String, headers: Map<String, String>): List<CuesWithTiming> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val body = AutomaticSubtitleSync.downloadSubtitleBody(url = url, headers = headers)
+                val body = AutomaticSubtitleSync.downloadSubtitleBody(
+                    url = url,
+                    headers = headers,
+                    episode = runtime.playingSubtitleEpisode(),
+                )
                 parseSidecarTimedCuesRobust(body, url).cues
             }.getOrDefault(emptyList())
         }
@@ -305,6 +316,7 @@ internal class AudioSyncFallback private constructor(
         }
         appliedModel = null
         pendingStatus = null
+        lockConfirmed = false
         controller.listensBeforeSession = false
         controller.stopSession()
     }
@@ -334,6 +346,17 @@ internal class AudioSyncFallback private constructor(
                 val model = controller.currentModel()
                 if (current != null && model !== appliedModel) {
                     appliedModel = model
+                    AutoSyncSyncedSubtitle.publish(
+                        model?.let {
+                            AutoSyncDetails(
+                                url = current.url,
+                                via = AutoSyncVia.AUDIO,
+                                segments = it.segments.map { segment ->
+                                    AutoSyncSegment(segment.fromMediaMs, segment.scale, segment.shiftMs)
+                                },
+                            )
+                        }
+                    )
                     apply(current, model)
                 }
                 val status = pendingStatus
@@ -342,28 +365,30 @@ internal class AudioSyncFallback private constructor(
                     when (status) {
                         is AudioSyncStatus.Synced, is AudioSyncStatus.Adjusted -> {
                             if (appliedModel != null && appliedModel === controller.currentModel()) {
-                                AutoSyncSyncedSubtitle.mark(current.url)
+                                lockConfirmed = true
+                                AutoSyncSyncedSubtitle.mark(current.url, via = AutoSyncVia.AUDIO)
                             } else if (controller.currentModel() != null) {
                                 pendingStatus = status
                             }
                         }
                         AudioSyncStatus.Withdrawn -> {
-                            if (controller.currentModel() == null) {
-                                statusRun = AutoSyncSyncedSubtitle.start(current.url)
+                            if (controller.currentModel() == null && lockConfirmed) {
+                                lockConfirmed = false
+                                statusRun = AutoSyncSyncedSubtitle.start(current.url, AutoSyncVia.AUDIO)
                                 unmatchedPlayedMs = 0L
                                 unmatchedReported = false
                             }
                         }
                         AudioSyncStatus.Failed -> {
                             if (controller.currentModel() == null) {
-                                AutoSyncSyncedSubtitle.mark(current.url, AutoSyncState.FAILED)
+                                AutoSyncSyncedSubtitle.mark(current.url, AutoSyncState.FAILED, AutoSyncVia.AUDIO)
                             }
                         }
                         else -> Unit
                     }
                 }
-                // Still nothing after a while: log it once, and keep searching.
-                if (current != null && target.get() === current && !unmatchedReported && controller.currentModel() == null) {
+                // Still nothing confirmed after a while: log it once, stop the spinner, and keep searching.
+                if (current != null && target.get() === current && !unmatchedReported && !controller.isModelConfirmed) {
                     if (runtime.isPlaybackCurrentlyPlaying()) unmatchedPlayedMs += TICK_MS
                     if (unmatchedPlayedMs >= UNMATCHED_REPORT_MS) {
                         unmatchedReported = true
@@ -463,7 +488,7 @@ internal class AudioSyncFallback private constructor(
             if (cues.isEmpty() || target.get() !== current) return@launch
             if (isMpv) {
                 if (!isMpvShowing(current.url)) return@launch
-                statusRun = AutoSyncSyncedSubtitle.start(url)
+                statusRun = AutoSyncSyncedSubtitle.start(url, AutoSyncVia.AUDIO)
                 // The previous copy is replaced as soon as the handed-over mapping is applied.
                 target.set(Target(url, cues, generation = 0L, mpvTrackId = current.mpvTrackId))
                 appliedModel = null
@@ -481,7 +506,7 @@ internal class AudioSyncFallback private constructor(
             )
             val generation = runtime.currentSidecarGenerationFor(url)
             if (!committed || generation == null) return@launch
-            statusRun = AutoSyncSyncedSubtitle.start(url)
+            statusRun = AutoSyncSyncedSubtitle.start(url, AutoSyncVia.AUDIO)
             target.set(Target(url, cues, generation))
             appliedModel = null
             runtime._uiState.update { it.copy(selectedAddonSubtitle = subtitle, selectedSubtitleTrackIndex = -1) }

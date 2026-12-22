@@ -17,6 +17,7 @@ import kotlin.math.pow
 import kotlin.math.roundToLong
 
 internal const val MPV_TRACK_LIST_PROPERTY = "track-list"
+internal const val MPV_CHAPTER_LIST_PROPERTY = "chapter-list"
 internal const val MPV_SID_PROPERTY = "sid"
 internal const val MPV_SUB_TEXT_PROPERTY = "sub-text"
 internal val MPV_WATCH_STATS_PLAYBACK_PROPERTIES = setOf("pause", "paused-for-cache", "core-idle")
@@ -54,7 +55,7 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
     private var deferredLoadUntilSurface: Boolean = false
     private var requestedMediaUrl: String? = null
     private var pathAtMediaRequest: String? = null
-    private var hardwareDecodeMode: MpvHardwareDecodeMode = MpvHardwareDecodeMode.AUTO_SAFE
+    private var hardwareDecodeMode: MpvHardwareDecodeMode = MpvHardwareDecodeMode.HARDWARE_DIRECT
     private var hi10pGnextSoftwareFallbackActive = false
     private var appliedHi10pGnextSoftwareFallback: Boolean? = null
     private var cachedTrackList: MpvTrackListCache? = null
@@ -98,22 +99,33 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         }
     }
 
-    fun setMedia(mediaUrl: String, headers: Map<String, String>, startPositionMs: Long = 0L) {
+    fun setMedia(
+        mediaUrl: String,
+        headers: Map<String, String>,
+        startPositionMs: Long = 0L,
+        startPercent: Float? = null
+    ) {
         val url = com.nuvio.tv.livetv.data.ForkDns.pinUrl(mediaUrl)
         playbackFailure.set(null)
         ensureInitialized()
+        val percentStart = startPercent?.takeIf { startPositionMs <= 0L && it > 0f && it < 100f }
         val requestKey = buildMediaRequestKey(url = url, headers = headers) +
-            "#start=${startPositionMs.coerceAtLeast(0L)}"
+            "#start=${startPositionMs.coerceAtLeast(0L)}" +
+            (percentStart?.let { "#startPercent=$it" } ?: "")
         if (hasQueuedInitialMedia && requestKey == lastMediaRequestKey) {
             return
         }
         applyHeaders(headers)
         markMediaRequested(url)
-        val startOption = startPositionMs
-            .takeIf { it > 0L }
+        val startValue = when {
+            startPositionMs > 0L -> String.format(Locale.US, "+%.3f", startPositionMs / 1000.0)
+            percentStart != null -> String.format(Locale.US, "%.4f%%", percentStart)
+            else -> null
+        }
+        val startOption = startValue
             ?.let {
                 buildList {
-                    add(String.format(Locale.US, "start=+%.3f", it / 1000.0))
+                    add("start=$it")
                     // Avoid decoding forward from a distant keyframe before showing resumed Hi10P video.
                     if (hi10pGnextSoftwareFallbackActive) add("hr-seek=no")
                 }.joinToString(",")
@@ -970,9 +982,10 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
     }
 
     override fun observeProperties() {
-        // Progress is polled by PlayerRuntimeController. Track-list changes are pushed so
-        // the poll can skip re-reading an unchanged track list.
+        // Progress is polled by PlayerRuntimeController. Track-list and chapter-list changes are
+        // pushed so the poll can skip re-reading unchanged lists.
         mpv.observeProperty(MPV_TRACK_LIST_PROPERTY, MPV.mpvFormat.MPV_FORMAT_NONE)
+        mpv.observeProperty(MPV_CHAPTER_LIST_PROPERTY, MPV.mpvFormat.MPV_FORMAT_NONE)
         mpv.observeProperty(MPV_SID_PROPERTY, MPV.mpvFormat.MPV_FORMAT_STRING)
         mpv.observeProperty(MPV_SUB_TEXT_PROPERTY, MPV.mpvFormat.MPV_FORMAT_STRING)
         MPV_WATCH_STATS_PLAYBACK_PROPERTIES.forEach { property ->
@@ -980,13 +993,24 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         }
     }
 
+    /**
+     * ClearKey pairs (`kid:key,kid:key`, hex) for FFmpeg's CENC decryption: the DASH demuxer reads
+     * `cenc_decryption_keys`, MP4 `decryption_keys`. Global like the headers, so it is set again
+     * before every file. HLS is left to ExoPlayer: FFmpeg's HLS demuxer rejects SAMPLE-AES-CTR keys.
+     */
+    fun applyClearKeys(clearKeys: String?) {
+        ensureInitialized()
+        mpv.setPropertyString("demuxer-lavf-o", clearKeys?.let(::clearKeyLavfOptions).orEmpty())
+    }
+
     private fun applyHeaders(headers: Map<String, String>) {
-        if (headers.isEmpty()) {
+        val (userAgent, otherHeaders) = extractMpvUserAgentAndHeaders(headers)
+        mpv.setPropertyString("user-agent", userAgent)
+        if (otherHeaders.isEmpty()) {
             mpv.setPropertyString("http-header-fields", "")
             return
         }
-        val raw = headers.entries
-            .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+        val raw = otherHeaders.entries
             .sortedWith(compareBy({ it.key.lowercase(Locale.ROOT) }, { it.value }))
             .joinToString(separator = ",") { (key, value) ->
                 val escapedHeader = "$key: $value"
@@ -1168,4 +1192,34 @@ internal fun mpvPlaybackPositionSec(
     if (audioPtsSec == null || seeking) return timePosSec
     val glitchMinSec = MPV_VIDEO_PTS_GLITCH_MIN_SEC + abs(audioDelaySec)
     return if (audioPtsSec - timePosSec > glitchMinSec) audioPtsSec else timePosSec
+}
+
+/** [NuvioMpvSurfaceView.applyClearKeys]'s `demuxer-lavf-o` value for `kid:key,kid:key` pairs. */
+internal fun clearKeyLavfOptions(clearKeys: String): String {
+    val keys = clearKeys.split(',').joinToString(":") { it.replace(':', '=') }
+    // %n% quoting keeps FFmpeg's own `=`/`:` separators inside one mpv key-value entry.
+    return "cenc_decryption_keys=%${keys.length}%$keys,decryption_keys=%${keys.length}%$keys"
+}
+
+/**
+ * Splits `User-Agent` out of [headers] so mpv receives it via its dedicated `user-agent` property
+ * (defaulting to [PlayerMediaSourceFactory.DEFAULT_USER_AGENT]) and never duplicates it inside
+ * `http-header-fields`.
+ */
+internal fun extractMpvUserAgentAndHeaders(
+    headers: Map<String, String>
+): Pair<String, Map<String, String>> {
+    var userAgent: String? = null
+    val otherHeaders = LinkedHashMap<String, String>(headers.size)
+    headers.forEach { (rawKey, rawValue) ->
+        val key = rawKey.trim()
+        val value = rawValue.trim()
+        if (key.isEmpty() || value.isEmpty()) return@forEach
+        if (key.equals("User-Agent", ignoreCase = true)) {
+            userAgent = value
+        } else {
+            otherHeaders[key] = value
+        }
+    }
+    return (userAgent ?: PlayerMediaSourceFactory.DEFAULT_USER_AGENT) to otherHeaders
 }

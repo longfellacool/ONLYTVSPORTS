@@ -14,15 +14,21 @@ object StreamAutoPlaySelector {
     fun orderAddonStreams(
         streams: List<AddonStreams>,
         installedOrder: List<String>,
-        preferredNames: Set<String> = emptySet()
+        preferredNames: Set<String> = emptySet(),
+        firstAddonName: String? = null
     ): List<AddonStreams> {
         if (streams.isEmpty()) return streams
         // Live TV fork: the On Demand tab goes where it's set in Live TV settings (first, after
         // the first addon, or last), not wherever sorting by installed addons would put it.
         val onDemand = streams.firstOrNull { it.addonName == com.nuvio.tv.livetv.ondemand.OnDemandStreams.GROUP_NAME }
         if (onDemand != null) {
-            val rest = orderAddonStreams(streams.filter { it !== onDemand }, installedOrder, preferredNames)
+            val rest = orderAddonStreams(streams.filter { it !== onDemand }, installedOrder, preferredNames, firstAddonName)
             return com.nuvio.tv.livetv.ondemand.OnDemandStreams.placeTab(rest, onDemand)
+        }
+        // The addon being watched goes ahead of every other source, servers and debrid included.
+        if (!firstAddonName.isNullOrBlank()) {
+            val (first, rest) = streams.partition { isFromAddon(it, firstAddonName) }
+            if (first.isNotEmpty()) return first + orderAddonStreams(rest, installedOrder, preferredNames)
         }
         if (preferredNames.isNotEmpty()) {
             val (preferred, rest) = streams.partition { it.addonName in preferredNames }
@@ -40,14 +46,22 @@ object StreamAutoPlaySelector {
             it.streams.any { stream -> stream.isDirectDebrid() }
         }
         if (installedOrder.isEmpty()) return directDebridEntries + remainingEntries
-        val (addonEntries, pluginEntries) = remainingEntries.partition { it.addonName in addonRankByName }
-        val orderedAddons = addonEntries.sortedBy { addonRankByName.getValue(it.addonName) }
+        fun orderName(group: AddonStreams): String =
+            if (group.streams.isNotEmpty() && group.streams.all { it.builtInUsenetRank != null }) {
+                BuiltInUsenetService.GROUP_NAME
+            } else group.addonName
+        val (addonEntries, pluginEntries) = remainingEntries.partition { orderName(it) in addonRankByName }
+        val orderedAddons = addonEntries.sortedBy { addonRankByName.getValue(orderName(it)) }
         return directDebridEntries + orderedAddons + pluginEntries
     }
 
+    fun isFromAddon(group: AddonStreams, name: String): Boolean =
+        group.addonName == name || group.streams.any { it.addonName == name }
+
     private fun isPlayable(stream: Stream): Boolean {
-        // External URL streams (e.g. error pages, web links) are not playable.
-        if (stream.isExternal()) return false
+        // External URL streams (e.g. error pages, web links) are not playable,
+        // except nuvio:// links, which open a page inside Nuvio.
+        if (stream.isExternal()) return stream.externalUrl?.startsWith("nuvio://", ignoreCase = true) == true
         if (stream.serverTarget != null) return true
         // Streams with a direct URL are always playable regardless of debrid cache status.
         if (stream.getStreamUrl() != null) return true
@@ -63,7 +77,7 @@ object StreamAutoPlaySelector {
             stream.isUsenet() ||
             // A YouTube id is resolved to a playable URL on the device when the stream is played.
             // Builds without in-app YouTube playback open the watch page instead, an external link.
-            (AppFeaturePolicy.inAppTrailerPlaybackEnabled && stream.youTubeIdToResolve() != null)
+            (AppFeaturePolicy.youTubeTrailerPlaybackEnabled && stream.youTubeIdToResolve() != null)
     }
 
     /**
@@ -125,8 +139,10 @@ object StreamAutoPlaySelector {
         }
 
         // Built-in Usenet is a source the user set up like an addon, not a plugin.
+        fun sourceName(stream: Stream) =
+            if (stream.builtInUsenetRank != null) BuiltInUsenetService.GROUP_NAME else stream.addonName
         fun isAddonStream(stream: Stream) =
-            stream.addonName in installedAddonNames || stream.addonName == BuiltInUsenetService.GROUP_NAME
+            sourceName(stream) in installedAddonNames || sourceName(stream) == BuiltInUsenetService.GROUP_NAME
         val sourceScopedStreams = when (effectiveSource) {
             StreamAutoPlaySource.ALL_SOURCES -> streams
             StreamAutoPlaySource.INSTALLED_ADDONS_ONLY -> streams.filter { it.serverTarget != null || isAddonStream(it) }
@@ -143,7 +159,7 @@ object StreamAutoPlaySelector {
             if (stream.serverTarget != null) {
                 true
             } else if (isAddonStream(stream)) {
-                selectedAddons.isEmpty() || stream.addonName in selectedAddons
+                selectedAddons.isEmpty() || sourceName(stream) in selectedAddons
             } else {
                 selectedPlugins.isEmpty() || stream.addonName in selectedPlugins
             }
@@ -201,7 +217,9 @@ object StreamAutoPlaySelector {
                     .toList()
 
                 val excludeRegex = if (exclusionWords.isNotEmpty()) {
-                    Regex("\\b(${exclusionWords.joinToString("|")})\\b", RegexOption.IGNORE_CASE)
+                    runCatching {
+                        Regex("\\b(${exclusionWords.joinToString("|")})\\b", RegexOption.IGNORE_CASE)
+                    }.getOrNull()
                 } else null
 
                 // 1. Build list of ALL regex‑matching streams

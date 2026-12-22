@@ -75,6 +75,8 @@ import com.nuvio.tv.ui.screens.settings.TrackingSettingsScreen
 import com.nuvio.tv.ui.screens.settings.TmdbSettingsScreen
 import com.nuvio.tv.ui.screens.stream.StreamScreen
 import com.nuvio.tv.ui.screens.home.ContinueWatchingItem
+import com.nuvio.tv.ui.screens.home.contentId
+import com.nuvio.tv.ui.screens.home.contentType
 import com.nuvio.tv.ui.screens.account.AuthQrSignInScreen
 import com.nuvio.tv.ui.screens.cast.CastDetailScreen
 import com.nuvio.tv.ui.screens.profile.ProfileSelectionMode
@@ -99,7 +101,9 @@ fun NuvioNavHost(
                 LocalBackgroundTrailerController.current?.let { controller ->
                     BackgroundTrailerLayer(controller = controller)
                 }
-                PlaybackNavHost(navController, startDestination, hideBuiltInHeaders, discoverIsRoot)
+                com.nuvio.tv.livetv.home.HomePreviewHost(navController) {
+                    PlaybackNavHost(navController, startDestination, hideBuiltInHeaders, discoverIsRoot)
+                }
             }
         }
     }
@@ -184,6 +188,8 @@ private fun PlaybackNavHost(
     hideBuiltInHeaders: Boolean,
     discoverIsRoot: Boolean
 ) {
+    // Live TV fork: every new-look page lines its top bar up with the floating navigation pill the same way.
+    androidx.compose.runtime.SideEffect { com.nuvio.tv.livetv.mui.MuiChrome.reserveNavPill = hideBuiltInHeaders }
     val playbackAvailability = LocalPlaybackAvailability.current
     val context = LocalContext.current
     val backgroundTrailerController = LocalBackgroundTrailerController.current
@@ -464,6 +470,17 @@ private fun PlaybackNavHost(
                         )
                     )
                 },
+                onContinueWatchingDetails = { item ->
+                    val episode = (item as? ContinueWatchingItem.NextUp)?.info
+                    navController.navigate(
+                        Screen.Detail.createRoute(
+                            itemId = item.contentId(),
+                            itemType = item.contentType(),
+                            heroBackdropUrl = HeroBackdropState.consumeAndClear(),
+                            entryEpisodeFocus = episode?.let { DetailEntryEpisodeFocus(it.videoId, it.season, it.episode) }
+                        )
+                    )
+                },
                 onContinueWatchingClick = onContinueWatchingClick@{ item ->
                     if (!playbackAvailability.canStream(item)) {
                         Toast.makeText(context, R.string.playback_unavailable_message, Toast.LENGTH_SHORT).show()
@@ -540,12 +557,31 @@ private fun PlaybackNavHost(
                     nullable = true
                     defaultValue = null
                 },
+                navArgument("returnFocusAllowSeasonAdvance") {
+                    type = NavType.BoolType
+                    defaultValue = true
+                },
                 navArgument("returnToHomeOnBack") {
                     type = NavType.StringType
                     nullable = true
                     defaultValue = "false"
                 },
                 navArgument("heroBackdropUrl") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("entryVideoId") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("entrySeason") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("entryEpisode") {
                     type = NavType.StringType
                     nullable = true
                     defaultValue = null
@@ -581,6 +617,10 @@ private fun PlaybackNavHost(
             val returnFocusEpisode by savedState.getStateFlow(
                 "returnFocusEpisode", detailArgs?.getString("returnFocusEpisode")?.toIntOrNull()
             ).collectAsState()
+            val returnFocusAllowSeasonAdvance by savedState.getStateFlow(
+                "returnFocusAllowSeasonAdvance",
+                detailArgs?.getBoolean("returnFocusAllowSeasonAdvance", true) ?: true
+            ).collectAsState()
             val heroRestoreToken by savedState.getStateFlow(
                 "heroRestoreToken", 0
             ).collectAsState()
@@ -613,11 +653,18 @@ private fun PlaybackNavHost(
                 EpisodeDownloadChooser(onDismiss = { navController.popBackStack() }, onDownload = download)
                 return@composable
             }
+            val entryEpisodeFocus = DetailEntryEpisodeFocus.fromRouteArgs(
+                videoId = detailArgs?.getString("entryVideoId"),
+                season = detailArgs?.getString("entrySeason"),
+                episode = detailArgs?.getString("entryEpisode")
+            )
             DetailChildHost(parentNavController = navController) { childNav ->
             MetaDetailsScreen(
                 onDownload = download,
+                entryEpisodeFocus = entryEpisodeFocus,
                 returnFocusSeason = returnFocusSeason,
                 returnFocusEpisode = returnFocusEpisode,
+                returnFocusAllowSeasonAdvance = returnFocusAllowSeasonAdvance,
                 heroRestoreToken = heroRestoreToken,
                 heroBackdropUrl = heroBackdropUrl,
                 playOnLoad = playOnLoad,
@@ -625,6 +672,7 @@ private fun PlaybackNavHost(
                 onReturnFocusConsumed = {
                     savedState["returnFocusSeason"] = null
                     savedState["returnFocusEpisode"] = null
+                    savedState["returnFocusAllowSeasonAdvance"] = true
                 },
                 onBackPress = {
                     if (returnToHomeOnBack) {
@@ -909,6 +957,7 @@ private fun PlaybackNavHost(
                         if (detailEntry != null) {
                             detailEntry.savedStateHandle["returnFocusSeason"] = season
                             detailEntry.savedStateHandle["returnFocusEpisode"] = episode
+                            detailEntry.savedStateHandle["returnFocusAllowSeasonAdvance"] = false
                             navController.popBackStack(Screen.Detail.route, inclusive = false)
                         } else {
                             navController.navigate(
@@ -918,6 +967,7 @@ private fun PlaybackNavHost(
                                     addonBaseUrl = null,
                                     returnFocusSeason = season,
                                     returnFocusEpisode = episode,
+                                    returnFocusAllowSeasonAdvance = false,
                                     returnToHomeOnBack = returnToHomeOnBack,
                                     heroBackdropUrl = streamArgs?.getString("backdrop")
                                 )
@@ -968,7 +1018,9 @@ private fun PlaybackNavHost(
                                 contentLanguage = playbackInfo.contentLanguage,
                                 profileId = playbackInfo.profileId,
                                 audioDelayMs = playbackInfo.audioDelayMs,
-                                audioDelayLanguage = playbackInfo.audioDelayLanguage
+                                audioDelayLanguage = playbackInfo.audioDelayLanguage,
+                                clearKeys = playbackInfo.clearKeys,
+                                streamType = playbackInfo.streamType
                             )
                         )
                     }
@@ -1012,7 +1064,9 @@ private fun PlaybackNavHost(
                                 profileId = playbackInfo.profileId,
                                 audioDelayMs = playbackInfo.audioDelayMs,
                                 audioDelayLanguage = playbackInfo.audioDelayLanguage,
-                                fromLinkCache = playbackInfo.fromLinkCache
+                                clearKeys = playbackInfo.clearKeys,
+                                fromLinkCache = playbackInfo.fromLinkCache,
+                                streamType = playbackInfo.streamType
                             )
                         ) {
                             popUpTo(Screen.Stream.route) { inclusive = true }
@@ -1110,6 +1164,11 @@ private fun PlaybackNavHost(
                     nullable = true
                     defaultValue = "false"
                 },
+                navArgument("streamType") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
                 navArgument("returnToDetailOnBack") {
                     type = NavType.StringType
                     nullable = true
@@ -1181,6 +1240,11 @@ private fun PlaybackNavHost(
                     defaultValue = null
                 },
                 navArgument("audioDelayLanguage") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("clearKeys") {
                     type = NavType.StringType
                     nullable = true
                     defaultValue = null
@@ -1262,6 +1326,7 @@ private fun PlaybackNavHost(
                         if (detailEntry != null) {
                             detailEntry.savedStateHandle["returnFocusSeason"] = focusSeason
                             detailEntry.savedStateHandle["returnFocusEpisode"] = focusEpisode
+                            detailEntry.savedStateHandle["returnFocusAllowSeasonAdvance"] = playbackCompleted
                             navController.popBackStack(Screen.Detail.route, inclusive = false)
                         } else {
                             navController.navigate(
@@ -1271,6 +1336,7 @@ private fun PlaybackNavHost(
                                     addonBaseUrl = null,
                                     returnFocusSeason = focusSeason,
                                     returnFocusEpisode = focusEpisode,
+                                    returnFocusAllowSeasonAdvance = playbackCompleted,
                                     returnToHomeOnBack = returnToHomeOnBack,
                                     heroBackdropUrl = args?.getString("backdrop")
                                 )
@@ -1302,6 +1368,7 @@ private fun PlaybackNavHost(
                                     ?.let { state ->
                                         state["returnFocusSeason"] = focusSeason
                                         state["returnFocusEpisode"] = focusEpisode
+                                        state["returnFocusAllowSeasonAdvance"] = playbackCompleted
                                     }
                             } else {
                                 navController.popBackStack()
@@ -1392,6 +1459,7 @@ private fun PlaybackNavHost(
                             if (detailEntry != null) {
                                 detailEntry.savedStateHandle["returnFocusSeason"] = null
                                 detailEntry.savedStateHandle["returnFocusEpisode"] = null
+                                detailEntry.savedStateHandle["returnFocusAllowSeasonAdvance"] = true
                                 val token = (detailEntry.savedStateHandle.get<Int>("heroRestoreToken") ?: 0) + 1
                                 detailEntry.savedStateHandle["heroRestoreToken"] = token
                                 navController.popBackStack(Screen.Detail.route, inclusive = false)
@@ -1439,6 +1507,7 @@ private fun PlaybackNavHost(
                                 if (detailEntry != null) {
                                     detailEntry.savedStateHandle["returnFocusSeason"] = focusSeason
                                     detailEntry.savedStateHandle["returnFocusEpisode"] = focusEpisode
+                                    detailEntry.savedStateHandle["returnFocusAllowSeasonAdvance"] = true
                                     navController.popBackStack(Screen.Detail.route, inclusive = false)
                                 } else {
                                     navController.navigate(
@@ -1602,13 +1671,22 @@ private fun PlaybackNavHost(
 
         composable(Screen.PlaylistDownloads.route) {
             com.nuvio.tv.livetv.ondemand.PlaylistDownloadsScreen(
-                onLeave = { navController.popBackStack() }
+                onLeave = { navController.popBackStack() },
+                onOpenSettings = {
+                    com.nuvio.tv.ui.screens.settings.SettingsOpenAt.pending.value = com.nuvio.tv.ui.screens.settings.SettingsCategory.DOWNLOADS
+                    navController.navigate(Screen.Settings.route) { launchSingleTop = true }
+                },
             ) { play -> playDownload(navController, play) }
         }
 
         // The same page from the side menu: a menu page (Back opens the menu).
         forkPageComposable(Screen.DownloadsPage.route) {
-            com.nuvio.tv.livetv.ondemand.PlaylistDownloadsScreen { play -> playDownload(navController, play) }
+            com.nuvio.tv.livetv.ondemand.PlaylistDownloadsScreen(
+                onOpenSettings = {
+                    com.nuvio.tv.ui.screens.settings.SettingsOpenAt.pending.value = com.nuvio.tv.ui.screens.settings.SettingsCategory.DOWNLOADS
+                    navController.navigate(Screen.Settings.route) { launchSingleTop = true }
+                },
+            ) { play -> playDownload(navController, play) }
         }
 
         rootComposable(Screen.Library.route) {
@@ -1645,8 +1723,75 @@ private fun PlaybackNavHost(
             )
         }
 
-        forkPageComposable(Screen.LiveTv.route) {
+        fun returnToSports() {
+            // Multi-view leaves Sports right below fullscreen. Saving and restoring that
+            // whole stack would restore Live TV on top of Sports again.
+            if (navController.previousBackStackEntry?.destination?.route == Screen.Sports.route &&
+                navController.popBackStack()) return
+            navController.navigate(Screen.Sports.route) {
+                popUpTo(navController.graph.startDestinationId) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+
+        forkPageComposable(Screen.LiveTv.route) { entry ->
+            val currentEntry by navController.currentBackStackEntryAsState()
+            // Modern Interface on: the from-scratch Live TV screens (livetv/mui). "Classic" keeps the original.
+            val modernLive = com.nuvio.tv.livetv.ui.ModernLook.on
+            if (modernLive) {
+                com.nuvio.tv.livetv.mui.MuiLiveTvScreen(
+                    leftLiveTv = {
+                        navController.currentDestination?.route !in setOf(
+                            Screen.LiveTvPlayer.route, Screen.LiveTvSettings.route, Screen.Recordings.route,
+                            Screen.LiveTvMultiview.route, Screen.SportsMultiview.route, Screen.Search.route
+                        )
+                    },
+                    onOpenSettings = { navController.navigate(Screen.LiveTvSettings.route) },
+                    onOpenRecordings = { navController.navigate(Screen.Recordings.route) { launchSingleTop = true } },
+                    onOpenMultiview = { navController.navigate(Screen.LiveTvMultiview.route) { launchSingleTop = true } },
+                    reserveNavPill = hideBuiltInHeaders,
+                    onOpenSports = { navController.navigate(Screen.Sports.route) { launchSingleTop = true } },
+                    onOpenSportsMultiview = { panes, channelKey ->
+                        com.nuvio.tv.livetv.sports.SportsWatchLaunch.request(panes, channelKey)
+                        navController.navigate(Screen.SportsMultiview.route) { launchSingleTop = true }
+                    },
+                    onOpenSportsGame = { id ->
+                        com.nuvio.tv.livetv.sports.SportsLaunch.openEvent(
+                            id, com.nuvio.tv.livetv.sports.SportsLaunch.Origin(com.nuvio.tv.livetv.sports.SportsLaunch.LIVE_FULLSCREEN, "Live TV")
+                        )
+                        navController.navigate(Screen.Sports.route) {
+                            popUpTo(navController.graph.startDestinationId) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
+                    onFindInNuvio = { navController.navigate(Screen.Search.route) { launchSingleTop = true } },
+                    onOpenNuvioTitle = { t ->
+                        navController.navigate(
+                            Screen.Detail.createRoute(
+                                itemId = t.id, itemType = t.type, addonBaseUrl = t.addonBaseUrl,
+                                returnFocusSeason = t.season, returnFocusEpisode = t.episode,
+                            )
+                        ) { launchSingleTop = true }
+                    },
+                    onReturnTo = { route ->
+                        if (!navController.popBackStack(route, inclusive = false)) {
+                            navController.navigate(route) { launchSingleTop = true }
+                        }
+                    },
+                    onReturnToSports = ::returnToSports,
+                )
+            } else
             com.nuvio.tv.livetv.ui.LiveTvGuideScreen(
+                isCurrentDestination = currentEntry == entry,
+                // Only these sit on top of the guide and come back to it; anywhere else counts as leaving Live TV.
+                leftLiveTv = {
+                    navController.currentDestination?.route !in setOf(
+                        Screen.LiveTvPlayer.route, Screen.LiveTvSettings.route, Screen.Recordings.route,
+                        Screen.LiveTvMultiview.route, Screen.SportsMultiview.route, Screen.Search.route
+                    )
+                },
                 onOpenFullscreen = {
                     navController.navigate(Screen.LiveTvPlayer.route) { launchSingleTop = true }
                 },
@@ -1674,13 +1819,7 @@ private fun PlaybackNavHost(
                         )
                     ) { launchSingleTop = true }
                 },
-                onReturnToSports = {
-                    navController.navigate(Screen.Sports.route) {
-                        popUpTo(navController.graph.startDestinationId) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
-                },
+                onReturnToSports = ::returnToSports,
                 // Full screen, the Games list: the game you're watching on its Sports page (the
                 // picture carries on in the page's window); Back there goes back to full screen.
                 onOpenSportsGame = { id ->
@@ -1717,6 +1856,12 @@ private fun PlaybackNavHost(
             com.nuvio.tv.ui.screens.settings.RecordingSettingsScreen()
         }
 
+        if (com.nuvio.tv.mediaextras.VIDEOS_AVAILABLE) forkPageComposable(Screen.Videos.route) {
+            com.nuvio.tv.mediaextras.MediaDestination(video = true, navController)
+        }
+        forkPageComposable(Screen.Music.route) {
+            com.nuvio.tv.mediaextras.MediaDestination(video = false, navController)
+        }
         forkPageComposable(Screen.Calendar.route) {
             // Live TV fork: when your shows' new episodes and your movies come out.
             com.nuvio.tv.livetv.calendar.CalendarScreen(
@@ -1726,8 +1871,7 @@ private fun PlaybackNavHost(
                             itemId = id,
                             itemType = type,
                             addonBaseUrl = addonBaseUrl,
-                            returnFocusSeason = season,
-                            returnFocusEpisode = episode
+                            entryEpisodeFocus = DetailEntryEpisodeFocus.fromRouteArgs(null, season?.toString(), episode?.toString())
                         )
                     )
                 },
@@ -1791,7 +1935,39 @@ private fun PlaybackNavHost(
                 }
             }
             // Live TV fork: the Sports page (scores, schedules, which of your channels show each game).
-            if (sportsShown) com.nuvio.tv.livetv.sports.SportsScreen(
+            // Modern Interface (Settings → Live TV → Look) restyles the grays here; off = no change.
+            if (sportsShown && com.nuvio.tv.livetv.ui.ModernLook.on) {
+                com.nuvio.tv.livetv.mui.MuiSportsScreen(
+                    onOpenLive = { com.nuvio.tv.livetv.sports.openLiveTvFullscreen(navController) },
+                    onPlayRecording = { recordingId ->
+                        // Like Recordings: full screen in Live TV's player; Back comes back to Sports.
+                        com.nuvio.tv.livetv.record.RecordingLaunch.open(recordingId, false, Screen.Sports.route)
+                        navController.navigate(Screen.LiveTvPlayer.route) { launchSingleTop = true }
+                    },
+                    onOpenAddons = { navController.navigate(Screen.AddonManager.route) { launchSingleTop = true } },
+                    onOpenSettings = {
+                        com.nuvio.tv.ui.screens.settings.SettingsOpenAt.pending.value = com.nuvio.tv.ui.screens.settings.SettingsCategory.SPORTS
+                        navController.navigate(Screen.Settings.route) { launchSingleTop = true }
+                    },
+                    onOpenMultiview = { channelKey ->
+                        com.nuvio.tv.livetv.sports.SportsWatchLaunch.request(2, channelKey)
+                        navController.navigate(Screen.SportsMultiview.route) { launchSingleTop = true }
+                    },
+                    onReturnTo = { route ->
+                        if (route == com.nuvio.tv.livetv.sports.SportsLaunch.LIVE_FULLSCREEN) {
+                            com.nuvio.tv.livetv.sports.openLiveTvFullscreen(navController)
+                        } else runCatching {
+                            navController.navigate(route) {
+                                popUpTo(navController.graph.startDestinationId) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        }
+                    },
+                    reserveNavPill = hideBuiltInHeaders,
+                )
+            } else
+            if (sportsShown) com.nuvio.tv.livetv.ui.ModernGuideTheme { com.nuvio.tv.livetv.sports.SportsScreen(
                 onOpenLive = { com.nuvio.tv.livetv.sports.openLiveTvFullscreen(navController) },
                 onOpenMultiview = { channelKey ->
                     com.nuvio.tv.livetv.sports.SportsWatchLaunch.request(2, channelKey)
@@ -1816,7 +1992,7 @@ private fun PlaybackNavHost(
                         }
                     }
                 }
-            )
+            ) }
         }
 
         forkPageComposable(Screen.OnDemand.route) {
@@ -1874,9 +2050,22 @@ private fun PlaybackNavHost(
             )
         }
 
+        fun returnFromMultiview(route: String) {
+            if (navController.previousBackStackEntry?.destination?.route == Screen.LiveTv.route &&
+                navController.popBackStack()) return
+            // Keep the originating page below fullscreen and discard the outgoing pane route.
+            // Restoring a saved Live TV stack here could bring a second Multiview back.
+            navController.navigate(Screen.LiveTv.route) {
+                popUpTo(route) { inclusive = true }
+                launchSingleTop = true
+                restoreState = false
+            }
+        }
+
         composable(Screen.LiveTvMultiview.route) {
             com.nuvio.tv.livetv.multiview.MultiviewScreen(
                 onBack = { navController.popBackStack() },
+                onSingle = { returnFromMultiview(Screen.LiveTvMultiview.route) },
                 onOpenGame = { id ->
                     com.nuvio.tv.livetv.sports.SportsLaunch.openEvent(
                         id, com.nuvio.tv.livetv.sports.SportsLaunch.Origin(Screen.LiveTvMultiview.route, "Multiview")
@@ -1887,32 +2076,20 @@ private fun PlaybackNavHost(
         }
 
         composable(Screen.SportsMultiview.route) {
-            // Opened from the Sports hub: Back goes back to the hub. Opened from Live TV: Back
-            // goes to the single screen with the focused channel.
-            val fromSportsHub = androidx.compose.runtime.remember {
-                navController.previousBackStackEntry?.destination?.route == Screen.Sports.route
+            val fromLiveTv = androidx.compose.runtime.remember {
+                navController.previousBackStackEntry?.destination?.route == Screen.LiveTv.route
             }
             com.nuvio.tv.livetv.multiview.MultiviewScreen(
                 onBack = { navController.popBackStack() },
                 startOnSports = true,
-                returnToSingle = !fromSportsHub,
+                reopenSportsStrip = fromLiveTv,
                 onOpenGame = { id ->
                     com.nuvio.tv.livetv.sports.SportsLaunch.openEvent(
                         id, com.nuvio.tv.livetv.sports.SportsLaunch.Origin(Screen.SportsMultiview.route, "Multiview")
                     )
                     navController.navigate(Screen.Sports.route) { launchSingleTop = true }
                 },
-                onSingle = {
-                    // Return directly to the guide. Restoring its saved stack can resurrect a
-                    // previous Multiview child that would release the incoming single player.
-                    if (!navController.popBackStack(Screen.LiveTv.route, inclusive = false)) {
-                        navController.navigate(Screen.LiveTv.route) {
-                            popUpTo(Screen.SportsMultiview.route) { inclusive = true }
-                            launchSingleTop = true
-                            restoreState = false
-                        }
-                    }
-                },
+                onSingle = { returnFromMultiview(Screen.SportsMultiview.route) },
             )
         }
 
@@ -1932,7 +2109,11 @@ private fun PlaybackNavHost(
 
         composable(Screen.LiveTvSettings.route) {
             com.nuvio.tv.ui.screens.settings.LiveTvSettingsScreen(
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                onOpenSharing = {
+                    com.nuvio.tv.settings.sharing.SharingLaunch.pending.value = com.nuvio.tv.settings.sharing.SharingLaunch.Mode.SYNC
+                    navController.navigate(Screen.Settings.route) { launchSingleTop = true }
+                }
             )
         }
 
@@ -1949,7 +2130,8 @@ private fun PlaybackNavHost(
                 },
                 onNavigateToAddons = { navController.navigate(Screen.AddonManager.route) },
                 onNavigateToPlugins = { navController.navigate(Screen.Plugins.route) },
-                onNavigateToHomeRows = { navController.navigate(Screen.CatalogOrder.route) },
+                onNavigateToCatalogOrder = { navController.navigate(Screen.CatalogOrder.route) },
+                onNavigateToCollections = { navController.navigate(Screen.Collections.route) },
                 onNavigateToAuthQrSignIn = { navController.navigate(Screen.AuthQrSignIn.route) },
                 onNavigateToManageProfiles = { navController.navigate(Screen.ManageProfiles.route) },
                 onNavigateToSupportersContributors = {
@@ -2039,9 +2221,7 @@ private fun PlaybackNavHost(
         composable(Screen.AddonManager.route) {
             AddonManagerScreen(
                 showBuiltInHeader = !hideBuiltInHeaders,
-                onBackPress = { navController.popBackStack() },
-                onNavigateToCatalogOrder = { navController.navigate(Screen.CatalogOrder.route) },
-                onNavigateToCollections = { navController.navigate(Screen.Collections.route) }
+                onBackPress = { navController.popBackStack() }
             )
         }
 

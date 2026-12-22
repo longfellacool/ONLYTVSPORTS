@@ -1,10 +1,12 @@
 package com.nuvio.tv.livetv.sync
 
+import com.nuvio.tv.settings.sharing.AccountSwitches
+import com.nuvio.tv.settings.sharing.SharingPolicy
 import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** The parts of the Live TV setup that Setup Sync can leave out on one device. */
+/** Groups of eligible settings controlled by Setup Sync. */
 enum class SyncPart(val label: String, val description: String, val defaultOn: Boolean) {
     LOGINS("Playlists and logins", "Your IPTV links, usernames and passwords. Stored encrypted.", true),
     VPN("VPN profiles and protection", "VPN configurations, selected profile and automatic protection scope.", true),
@@ -16,12 +18,8 @@ enum class SyncPart(val label: String, val description: String, val defaultOn: B
     LOOK("Look and layout", "Themes, menu, card styles and other visual options, kept the same on your TVs. Turn off to keep each TV its own.", true)
 }
 
-/**
- * Which parts of the setup this device syncs. The choice is kept on this device only (it is not part
- * of the synced setup). A part that is off is left out when this device saves, and keeps this
- * device's own values when a saved setup is restored; the saved copy keeps what other devices put
- * in it. With every part on, nothing here changes how sync works.
- */
+/** Account switches take precedence over old device-local preferences.
+ * The Setup Sync master switch remains local. Disabled values stay on each device. */
 internal class SyncParts(private val store: SharedPreferences) {
 
     init {
@@ -39,7 +37,19 @@ internal class SyncParts(private val store: SharedPreferences) {
         }
     }
 
-    fun isOn(part: SyncPart): Boolean = store.getBoolean(KEY + part.name, part.defaultOn)
+    fun isOn(part: SyncPart): Boolean {
+        AccountSwitches.part(SharingPolicy.current, part.name)?.let { return it }
+        if (part == SyncPart.VPN && SharingPolicy.initialized) {
+            val field = SharingPolicy.field("live", "vpn_profiles_v1") ?: return false
+            return SharingPolicy.current.canSync(field, 1)
+        }
+        return store.getBoolean(KEY + part.name, part.defaultOn)
+    }
+
+    fun choose(part: SyncPart, on: Boolean) {
+        val before = SharingPolicy.current
+        SharingPolicy.saveNow(AccountSwitches.choosePart(before, part.name, on), before.revision)
+    }
 
     fun isOff(part: SyncPart): Boolean = !isOn(part)
 
@@ -62,7 +72,25 @@ internal class SyncParts(private val store: SharedPreferences) {
             !key.startsWith(TvSharedSettingsSync.OTHER_PLATFORM) && (partOf(key)?.let { isOn(it) } ?: true)
 
     /** [data] without the parts that are off. */
-    fun strip(data: JSONObject): JSONObject {
+    private fun json(data: JSONObject): kotlinx.serialization.json.JsonObject {
+        // keep() normally carries disabled settings forward from the other device.
+        // Exclude legacy encoder choices on both sides before that fallback can run.
+        val portable = if (data.keys().asSequence().any(DeviceSettingsBackup::isRecordingOptimization)) {
+            DeviceSettingsBackup.withoutRecordingOptimization(data)
+        } else data
+        return kotlinx.serialization.json.Json.parseToJsonElement(portable.toString()) as kotlinx.serialization.json.JsonObject
+    }
+    fun strip(data:JSONObject)=JSONObject(com.nuvio.tv.settings.sharing.SharingTransfer.live(json(data),legacy=::keyIsOn,strip=true).toString())
+    fun keep(view:JSONObject,from:JSONObject)=JSONObject(com.nuvio.tv.settings.sharing.SharingTransfer.live(json(view),json(from),::keyIsOn).toString())
+    fun freshen(local:JSONObject,remote:JSONObject)=keep(freshenLegacy(local,remote),local)
+
+    /** Keep unrelated phone settings intact. A stale badge copy alone can require one write. */
+    fun cloudUploadIfChanged(merged: JSONObject, remoteView: JSONObject, remote: JSONObject): JSONObject? {
+        val upload = if (merged.toString() == remoteView.toString()) remote else keep(merged, remote)
+        return GuideBadgeSync.forMobile(merged, upload).takeUnless { it === remote }
+    }
+
+    private fun stripLegacy(data: JSONObject): JSONObject {
         if (allOn() && data.keys().asSequence().all(::keyIsOn)) return data
         val out = JSONObject()
         data.keys().forEach { k -> if (keyIsOn(k)) out.put(k, data.get(k)) }
@@ -70,7 +98,7 @@ internal class SyncParts(private val store: SharedPreferences) {
     }
 
     /** [view] plus the entries of the parts that are off, taken from [from]. */
-    fun keep(view: JSONObject, from: JSONObject): JSONObject {
+    private fun keepLegacy(view: JSONObject, from: JSONObject): JSONObject {
         if (allOn() && from.keys().asSequence().all(::keyIsOn) &&
             view.keys().asSequence().none(DeviceSettingsBackup::isRecordingOptimization)) return view
         val out = JSONObject()
@@ -83,7 +111,7 @@ internal class SyncParts(private val store: SharedPreferences) {
      * [local] where the saved copy's value wins for parts switched on since the last sync (the
      * lists of playlists and guides are left alone: they combine source by source anyway).
      */
-    fun freshen(local: JSONObject, remote: JSONObject): JSONObject {
+    private fun freshenLegacy(local: JSONObject, remote: JSONObject): JSONObject {
         val fresh = SyncPart.values().filter { isOn(it) && store.getBoolean(FRESH + it.name, false) }
         if (fresh.isEmpty() && local.keys().asSequence().none(DeviceSettingsBackup::isRecordingOptimization)) return local
         val out = JSONObject()
@@ -133,8 +161,8 @@ internal class SyncParts(private val store: SharedPreferences) {
         private val FAVORITE_KEYS = setOf(
             "favorites", "hidden_channels", "hidden_groups", "hidden_playlists", "channel_names", "channel_logos", "channel_numbers",
             "group_names", "group_order", "custom_groups", "channel_order", "channel_copies", "channel_audio",
-            "picture_shapes", "locked_groups", "favorite_groups", "name_removals", "reminders",
-            "vod_hidden_categories", "vod_group_order", "vod_group_names", "vod_playlist", "vod_tidy", "vod_tidy_hidden", "title_match_fixes"
+            "picture_shapes", "locked_groups", "favorite_groups", "own_order_lists", "name_removals", "reminders",
+            "vod_hidden_categories", "vod_group_order", "vod_group_names", "vod_playlist", "vod_tidy", "vod_tidy_hidden", "vod_hidden_home", "title_match_fixes", "recording_watched"
         )
         private val SPORTS_KEYS = setOf("sports", "sports_mine")
         /** The Home rows and the "add the playlist's name" choice for them. */
@@ -160,14 +188,15 @@ internal class SyncParts(private val store: SharedPreferences) {
             "subtitle_sync_audio_fallback_enabled", "subtitle_sync_audio_sampling_mode"
         )
 
-        /** Always synced, whatever is switched off: the parental lock and the profile set-up marker. */
-        private val ALWAYS_KEYS = setOf("parental_pin", "lock_adult_content", "lock_logins", "profile_seeded", "profile_match_groups")
+        /** Always synced, whatever is switched off: the parental lock and the profile set-up markers. */
+        private val ALWAYS_KEYS = setOf("parental_pin", "lock_adult_content", "lock_logins", "profile_seeded", "profile_menu_seeded", "profile_match_groups")
 
         /** Which portable part a key belongs to; device-local compression has no sync category. */
         fun partOf(key: String): SyncPart? {
             val base = key.replace(PROFILE_SUFFIX, "")
             return when {
                 DeviceSettingsBackup.isRecordingOptimization(key) -> null
+                base == AccountSwitches.KEY -> null
                 base == "vpn_profiles_v1" -> SyncPart.VPN
                 base in ALWAYS_KEYS -> null
                 base in LOGIN_KEYS -> SyncPart.LOGINS

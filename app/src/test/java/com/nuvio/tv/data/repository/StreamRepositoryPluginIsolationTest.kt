@@ -12,7 +12,6 @@ import com.nuvio.tv.core.usenet.BuiltInUsenetService
 import com.nuvio.tv.core.usenet.BuiltInUsenetResult
 import com.nuvio.tv.core.usenet.UsenetProvider
 import com.nuvio.tv.core.usenet.UsenetIndexer
-import com.nuvio.tv.core.usenet.UsenetSort
 import com.nuvio.tv.core.usenet.UsenetSourceConfiguration
 import com.nuvio.tv.core.usenet.UsenetSourceSettings
 import com.nuvio.tv.core.usenet.NewznabProtocol
@@ -134,6 +133,8 @@ class StreamRepositoryPluginIsolationTest {
         val harness = newHarness(emptyList(), networkGeneration = generation)
         coEvery { harness.api.getStreams(any()) } throws java.io.IOException("Temporary network failure")
         val context = mockk<Context>(relaxed = true)
+        val localizedOnDemandName = "Provider copies"
+        every { context.getString(com.nuvio.tv.R.string.iptv_od_streams_group) } returns localizedOnDemandName
         val entry = mockk<com.nuvio.tv.livetv.ondemand.OnDemandEntryPoint>()
         val provider = mockk<com.nuvio.tv.livetv.ondemand.OnDemandRepository>(relaxed = true)
         val preferences = mockk<com.nuvio.tv.livetv.data.LiveTvPreferences>()
@@ -155,14 +156,13 @@ class StreamRepositoryPluginIsolationTest {
                 context, harness.repository.getStreamsFromAllAddons("movie", "tt1341338"),
                 "movie", "tt1341338", null, null, "Example", null).toList()
             val first = search().last() as NetworkResult.Success
-            assertEquals(listOf(com.nuvio.tv.livetv.ondemand.OnDemandStreams.GROUP_NAME), first.data.map { it.addonName })
+            assertEquals(listOf(localizedOnDemandName), first.data.map { it.addonName })
             generation.value++
             assertTrue(harness.repository.needsSourceRecovery("movie", "tt1341338", null, null, null))
             coEvery { harness.api.getStreams(any()) } returns Response.success(StreamResponseDto(
                 streams = listOf(StreamDto(name = "Recovered", url = "https://addon.example/movie.mp4"))))
             val recovered = search().last() as NetworkResult.Success
-            assertEquals(setOf("Fast Addon", com.nuvio.tv.livetv.ondemand.OnDemandStreams.GROUP_NAME),
-                recovered.data.map { it.addonName }.toSet())
+            assertEquals(setOf("Fast Addon", localizedOnDemandName), recovered.data.map { it.addonName }.toSet())
             coVerify(exactly = 2) { harness.api.getStreams(any()) }
         } finally { io.mockk.unmockkStatic(dagger.hilt.android.EntryPointAccessors::class) }
     }
@@ -257,17 +257,17 @@ class StreamRepositoryPluginIsolationTest {
         val source = MutableStateFlow(UsenetSourceConfiguration(enabled = true,
             providers = listOf(UsenetProvider(name = "News", host = "news.test")),
             indexers = listOf(UsenetIndexer(name = "Indexer", apiUrl = "https://indexer.test/api"))))
-        fun stream(title: String) = Stream(name = title, title = title, description = null,
+        fun stream(title: String, addonName: String) = Stream(name = title, title = title, description = null,
             url = null, ytId = null, infoHash = null, fileIdx = null, externalUrl = null, behaviorHints = null,
-            addonName = BuiltInUsenetService.GROUP_NAME, addonLogo = null, nzbUrl = "https://indexer.test/$title",
+            addonName = addonName, addonLogo = null, nzbUrl = "https://indexer.test/$title",
             servers = listOf("nntps://news.test:563/20"))
-        val low = stream("720p")
-        val high = stream("2160p")
+        val low = stream("720p", "Other Indexer")
+        val high = stream("2160p", "Indexer")
         var searches = 0
         val results = flow {
             searches++
-            emit(BuiltInUsenetResult(group = AddonStreams(BuiltInUsenetService.GROUP_NAME, null, listOf(low))))
-            emit(BuiltInUsenetResult(group = AddonStreams(BuiltInUsenetService.GROUP_NAME, null, listOf(high))))
+            emit(BuiltInUsenetResult(groups = listOf(AddonStreams(low.addonName, null, listOf(low)))))
+            emit(BuiltInUsenetResult(groups = listOf(AddonStreams(high.addonName, null, listOf(high)))))
         }
         val serverStream = low.copy(addonName = "Server", url = "https://server.test/video", nzbUrl = null)
         val serverSource = ServerStreamSource("Server", preferred = false) {
@@ -277,12 +277,12 @@ class StreamRepositoryPluginIsolationTest {
         val harness = newHarness(emptyList(), source, results, emptyList(), listOf(serverSource))
         suspend fun load() = harness.repository.getStreamsFromAllAddons("movie", "tt123", null, null).toList()
         val last = (load().last() as NetworkResult.Success).data
-        assertEquals(setOf(BuiltInUsenetService.GROUP_NAME, "Server"), last.map { it.addonName }.toSet())
-        assertEquals(listOf(high), last.single { it.addonName == BuiltInUsenetService.GROUP_NAME }.streams)
+        assertEquals(setOf(high.addonName, "Server"), last.map { it.addonName }.toSet())
+        assertEquals(listOf(high), last.single { it.addonName == high.addonName }.streams)
         assertEquals(listOf(serverStream), last.single { it.addonName == "Server" }.streams)
         load()
         assertEquals(1, searches)
-        source.value = source.value.copy(sort = UsenetSort.NEWEST)
+        source.value = source.value.copy(addonNameFormat = "nuvio usenet")
         load()
         assertEquals(2, searches)
         coVerify(exactly = 0) { harness.api.getStreams(any()) }
@@ -314,10 +314,11 @@ class StreamRepositoryPluginIsolationTest {
             behaviorHints = null, addonName = "Server", addonLogo = null)
         val serverStreams = listOf(serverStream("720p"), serverStream("2160p"))
         val nativeResults = flow {
-            val streams = NewznabProtocol.arrange(listOf(high, low), source.value).map { release ->
-                serverStream(release.title).copy(addonName = BuiltInUsenetService.GROUP_NAME, url = null, nzbUrl = release.nzbUrl)
+            val streams = NewznabProtocol.arrange(listOf(high, low), source.value).mapIndexed { rank, release ->
+                serverStream(release.title).copy(addonName = BuiltInUsenetService.GROUP_NAME, url = null,
+                    nzbUrl = release.nzbUrl, builtInUsenetRank = rank)
             }
-            emit(BuiltInUsenetResult(group = AddonStreams(BuiltInUsenetService.GROUP_NAME, null, streams)))
+            emit(BuiltInUsenetResult(groups = listOf(AddonStreams(BuiltInUsenetService.GROUP_NAME, null, streams))))
         }
         val harness = newHarness(emptyList(), source, nativeResults,
             serverSources = listOf(ServerStreamSource("Server", preferred = false) { serverStreams }))
@@ -447,7 +448,7 @@ class StreamRepositoryPluginIsolationTest {
 
     private suspend fun assertPluginProviderNames(groupByRepository: Boolean) {
         val scrapers = listOf(
-            compatibleScraper().copy(id = "first", name = "First provider"),
+            compatibleScraper().copy(id = "first", name = "First provider", logo = ADDON_LOGO),
             compatibleScraper().copy(id = "second", name = "Second provider")
         )
         val harness = newHarness(scrapers)
@@ -477,6 +478,7 @@ class StreamRepositoryPluginIsolationTest {
         )
         val streams = pluginGroups.flatMap { it.streams }
         assertEquals(scrapers.map { it.name }, streams.map { it.pluginSourceName })
+        assertEquals(listOf(ADDON_LOGO, null), streams.map { it.addonLogo })
         assertEquals(scrapers.map { pluginBingeGroup(scraperId = it.id, url = "https://stream.example/" + it.id + ".m3u8", title = "Shared title") }, streams.map { it.behaviorHints?.bingeGroup })
         assertEquals(listOf("Shared title", "Shared title"), streams.map { it.title })
         assertTrue(streams.all { stream ->
@@ -548,12 +550,12 @@ class StreamRepositoryPluginIsolationTest {
                     every { read(any()) } answers { sources.value }
                 },
                 builtInUsenetService = mockk<BuiltInUsenetService> {
-                    every { search(any(), any(), any(), any(), any()) } returns usenetResults
+                    every { search(any(), any(), any(), any(), any(), any(), any()) } returns usenetResults
                 },
                 serverStreams = mockk {
                     every { isNativeRequest(any()) } returns false
                     every { revision } returns 0
-                    every { sources(any(), any(), any(), any(), any()) } returns serverSources
+                    every { sources(any(), any(), any(), any(), any(), any()) } returns serverSources
                 },
                 networkRecovery = mockk {
                     every { generation } returns networkGeneration

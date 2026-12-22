@@ -63,6 +63,25 @@ data class CalendarFollow(
     }
 }
 
+/**
+ * A show (or movie) on the Calendar's Following tab: one whose bell you rang, or one followed for
+ * you (what you're watching, your Library, your Trakt / Simkl / MDBList lists), and why.
+ */
+@Immutable
+data class CalendarFollowing(val follow: CalendarFollow, val reasons: Set<CalendarReason>) {
+    val bell: Boolean get() = CalendarReason.BELL in reasons
+
+    /** Why it's followed, for its card ("WATCHING"); null for a bell (the card shows the bell). */
+    val why: String?
+        get() = when {
+            bell -> null
+            CalendarReason.WATCHING in reasons -> "WATCHING"
+            CalendarReason.LIBRARY in reasons -> "LIBRARY"
+            CalendarReason.LISTS in reasons -> "YOUR LISTS"
+            else -> null
+        }
+}
+
 /** A show taken off the Calendar (Hold OK → Hide). */
 @Immutable
 data class CalendarHidden(val id: String, val name: String) {
@@ -204,7 +223,9 @@ data class CalendarLiveStatus(
 )
 
 /** Why an entry is on your Calendar. */
-enum class CalendarReason { BELL, LIBRARY, WATCHING, AIRING_TODAY, TEAM }
+enum class CalendarReason { BELL, LIBRARY, WATCHING, AIRING_TODAY, TEAM,
+    /** Nuvio's own Calendar follows it (your Trakt / Simkl / MDBList lists, Continue Watching). */
+    LISTS }
 
 @Immutable
 data class CalendarEntry(
@@ -308,13 +329,15 @@ object SideMenuPages {
     const val ON_DEMAND = "ondemand"
     const val DISCOVER = "discover"
     const val DOWNLOADS = "downloads"
+    const val VIDEOS = "videos"
+    const val MUSIC = "music"
 
-    val DEFAULT_ORDER = listOf(HOME, DISCOVER, SEARCH, LIBRARY, CALENDAR, LIVE_TV, SPORTS, ON_DEMAND, RECORDINGS, DOWNLOADS)
+    val DEFAULT_ORDER = listOf(HOME, DISCOVER, SEARCH, LIBRARY, CALENDAR, LIVE_TV, SPORTS, ON_DEMAND, RECORDINGS, DOWNLOADS, VIDEOS, MUSIC)
 
     val NAMES = mapOf(
         HOME to "Home", SEARCH to "Search", LIBRARY to "Library", CALENDAR to "Calendar", LIVE_TV to "Live TV",
         SPORTS to "Sports", ON_DEMAND to "On Demand", DISCOVER to "Discover", RECORDINGS to "Recordings",
-        DOWNLOADS to "Downloads"
+        DOWNLOADS to "Downloads", VIDEOS to "NuTube", MUSIC to "Music"
     )
 
     /** The order as saved, with any page it doesn't mention in its usual place. */

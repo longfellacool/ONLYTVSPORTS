@@ -29,7 +29,12 @@ internal fun PlayerRuntimeController.attachMpvView(view: NuvioMpvSurfaceView?) {
         view.applyHi10pGnextSoftwareFallback(shouldUseMpvHi10pGnextSoftwareFallback())
         view.applyHardwareDecodeMode(mpvHardwareDecodeModeSetting)
         registerMpvEventRelay(view)
-        view.setMedia(currentStreamUrl, currentHeaders)
+        view.applyClearKeys(currentClearKeys)
+        val effectiveHeaders = PlayerPlaybackNetworking.resolvePlaybackHeadersForUrl(currentStreamUrl, currentHeaders)
+        currentHeaders = effectiveHeaders
+        mpvLastRequestedStartPositionMs = 0L
+        mpvLastRequestedStartPercent = null
+        view.setMedia(currentStreamUrl, effectiveHeaders)
         watchStatsMpvMediaRequested = true
         view.setPlaybackSpeed(_uiState.value.playbackSpeed)
         view.applyAudioAmplificationDb(_uiState.value.audioAmplificationDb)
@@ -43,7 +48,7 @@ internal fun PlayerRuntimeController.attachMpvView(view: NuvioMpvSurfaceView?) {
         view.applyBluetoothAudioRoute(currentAudioOutputRoute?.isBluetooth == true)
         view.setAudioDelayMs(_uiState.value.audioDelayMs)
         view.applyAspectMode(_uiState.value.aspectMode)
-        view.setPaused(streamFallbackResumePosition != null && userPausedManually)
+        view.setPaused(isInBackground || userPausedManually)
         applyPendingMpvSeekIfNeeded(view)
         installMpvMediaSession()
         hasRenderedFirstFrame = false
@@ -141,7 +146,15 @@ internal fun PlayerRuntimeController.initializeMpvPlayer(
             .takeIf { it > 0L }
             ?: (_uiState.value.pendingSeekPosition?.coerceAtLeast(0L) ?: 0L)
         playbackAnalyticsDiagnostics.setStartupStartPosition(initialResumePosition)
-        view.setMedia(url, headers, initialResumePosition)
+        view.applyClearKeys(currentClearKeys)
+        val effectiveHeaders = PlayerPlaybackNetworking.resolvePlaybackHeadersForUrl(url, headers)
+        currentHeaders = effectiveHeaders
+        val initialResumePercent = pendingResumeProgress
+            ?.takeIf { initialResumePosition <= 0L && it.isPercentOnlyResume() }
+            ?.progressPercent
+        mpvLastRequestedStartPositionMs = initialResumePosition.coerceAtLeast(0L)
+        mpvLastRequestedStartPercent = initialResumePercent
+        view.setMedia(url, effectiveHeaders, initialResumePosition, initialResumePercent)
         watchStatsMpvMediaRequested = true
         playbackAnalyticsDiagnostics.recordRawEventLine(
             "PLAYER_INIT: engine=MPV host=${url.safeMpvTraceHost()} " +
@@ -164,7 +177,7 @@ internal fun PlayerRuntimeController.initializeMpvPlayer(
         view.applyBluetoothAudioRoute(currentAudioOutputRoute?.isBluetooth == true)
         view.setAudioDelayMs(_uiState.value.audioDelayMs)
         view.applyAspectMode(_uiState.value.aspectMode)
-        view.setPaused(streamFallbackResumePosition != null && userPausedManually)
+        view.setPaused(isInBackground || userPausedManually)
         applyPendingMpvSeekIfNeeded(view)
         installMpvMediaSession()
 
@@ -249,6 +262,7 @@ internal fun PlayerRuntimeController.pauseForLifecycle() {
     }
     // Mark we're in background so onPlayerError can defer recovery to onResume.
     isInBackground = true
+    webhookSession.events.pause()
     pauseWatchStatsPlayback()
 
     // Release the session while backgrounded so Bluetooth controls cannot resume playback.
@@ -347,6 +361,11 @@ internal fun PlayerRuntimeController.markMpvTracksStale() {
     mpvTrackRefreshGate.markStale()
 }
 
+/** Makes the next progress tick re-read mpv chapters. Safe to call from any thread. */
+internal fun PlayerRuntimeController.markMpvChaptersStale() {
+    mpvChapterRefreshGate.markStale()
+}
+
 /**
  * Progress-tick entry point. Reading the track list costs about a dozen synchronous mpv property
  * reads per track on the main thread, so the tick only re-reads it after mpv reports a
@@ -369,6 +388,13 @@ internal fun PlayerRuntimeController.updateMpvTracksOnTick() {
         subtitleTracks = state.subtitleTracks
     )
     tryAutoSelectPreferredSubtitleFromAvailableTracks()
+}
+
+internal fun PlayerRuntimeController.updateMpvChaptersOnTick() {
+    if (!isUsingMpvEngine()) return
+    val view = mpvView ?: return
+    if (!mpvChapterRefreshGate.isStale) return
+    refreshMpvChapters(view)
 }
 
 /** mpv only reports the video transfer once it has decoded video params, so this is re-read each tick. */
@@ -554,13 +580,19 @@ internal fun PlayerRuntimeController.applyPendingMpvSeekIfNeeded(
         return
     }
 
+    if (savedResume != null && mpvLastRequestedStartPercent != null &&
+        savedResume.isPercentOnlyResume() && !hasRenderedFirstFrame
+    ) {
+        return
+    }
+
     val target = when {
         savedResume != null && durationMs > 0L -> {
             savedResume.resolveResumePosition(durationMs).coerceAtLeast(0L)
         }
         savedResume != null -> {
             val requiresDurationForPercentResume = savedResume.progressPercent != null &&
-                savedResume.duration <= 0L
+                (savedResume.duration <= 0L || savedResume.isPercentOnlyResume())
             if (requiresDurationForPercentResume) {
                 return
             }
@@ -690,7 +722,10 @@ internal fun PlayerRuntimeController.setPlaybackSpeedInternal(speed: Float) {
 
 internal fun PlayerRuntimeController.setPlaybackPaused(paused: Boolean) {
     if (isUsingMpvEngine()) {
-        if (paused) pauseWatchStatsPlayback()
+        if (paused) {
+            pauseWatchStatsPlayback()
+            webhookSession.events.pause()
+        }
         mpvView?.setPaused(paused)
         _uiState.update { it.copy(isPlaying = !paused) }
         refreshMpvMediaSession()

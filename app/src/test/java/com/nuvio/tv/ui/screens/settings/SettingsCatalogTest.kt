@@ -17,7 +17,8 @@ class SettingsCatalogTest {
 
         assertEquals(
             listOf(
-                SettingsCategory.PROFILES,
+                SettingsCategory.SEARCH,
+                SettingsCategory.SHARING,
                 SettingsCategory.APPEARANCE,
                 SettingsCategory.LAYOUT,
                 SettingsCategory.SIDE_MENU,
@@ -26,7 +27,10 @@ class SettingsCatalogTest {
                 SettingsCategory.REMOTE_BUTTONS,
                 SettingsCategory.LIVE_TV,
                 SettingsCategory.ON_DEMAND,
+                SettingsCategory.DOWNLOADS,
                 SettingsCategory.SPORTS,
+                SettingsCategory.MUSIC,
+                SettingsCategory.NUTUBE,
                 SettingsCategory.CALENDAR,
                 SettingsCategory.VPN,
                 SettingsCategory.INTEGRATION,
@@ -49,7 +53,7 @@ class SettingsCatalogTest {
 
         assertFalse(SettingsCategory.ACCOUNT in categories)
         assertFalse(SettingsCategory.PROFILES in categories)
-        assertEquals(SettingsCategory.APPEARANCE, categories.first())
+        assertEquals(listOf(SettingsCategory.SEARCH, SettingsCategory.SHARING), categories.take(2))
     }
 
     @Test
@@ -126,8 +130,8 @@ class SettingsCatalogTest {
             assertFalse(SettingsCategory.WATCH_PARTY in unavailable)
         }
         assertEquals(
-            listOf(SettingsCategory.PROFILES, SettingsCategory.WATCH_PARTY),
-            visibleSettingsCategories(true, isEssentialMode = false, isDebugBuild = false, isWatchPartyAvailable = true).take(2)
+            listOf(SettingsCategory.SEARCH, SettingsCategory.SHARING, SettingsCategory.WATCH_PARTY),
+            visibleSettingsCategories(true, isEssentialMode = false, isDebugBuild = false, isWatchPartyAvailable = true).take(3)
         )
     }
 

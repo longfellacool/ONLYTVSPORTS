@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Rule
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -47,6 +46,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -77,18 +77,19 @@ import com.nuvio.tv.remote.RemoteMutationResult
 import com.nuvio.tv.remote.RemotePress
 import com.nuvio.tv.remote.RemoteScreen
 import com.nuvio.tv.remote.RemoteStoreError
-import com.nuvio.tv.remote.helper.AppButtons
 import com.nuvio.tv.remote.host.RemoteHostDefaults
 import com.nuvio.tv.ui.screens.settings.SettingsActionRow
 import com.nuvio.tv.ui.screens.settings.SettingsDetailHeader
 import com.nuvio.tv.ui.screens.settings.SettingsGroupCard
+import com.nuvio.tv.ui.screens.settings.isFlatSettingsStyle
+import com.nuvio.tv.ui.screens.settings.settingsFocusFillColor
 import com.nuvio.tv.ui.screens.settings.settingsRowShape
 import com.nuvio.tv.ui.theme.NuvioTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-internal enum class GuidePane { SCREEN, ACTIONS, REVIEW, CHECK, RESET, RENAME, FIND, FIND_CONFIRM, ADD, APP_HELPER }
+internal enum class GuidePane { SCREEN, ACTIONS, REVIEW, CHECK, RESET, RENAME, FIND, FIND_CONFIRM, ADD }
 internal enum class GuideCapturePurpose { ADD, FIND, REPLACEMENT }
 
 internal data class RemoteEditDraft(
@@ -119,11 +120,9 @@ fun RemoteButtonsSettingsContent(
     val store = viewModel.store
     val state by store.state.collectAsStateWithLifecycle()
     val settings by viewModel.liveSettings.collectAsStateWithLifecycle()
-    val helperRunning by AppButtons.running.collectAsStateWithLifecycle()
     val router = remember(context) { (context.remoteActivity() as? RemoteInputOwner)?.remoteInputRouter }
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val helperAvailable = remember(context) { AppButtons.isAvailable(context) }
 
     var screen by rememberSaveable { mutableStateOf(RemoteScreen.LIVE_TV) }
     var pane by remember { mutableStateOf<GuidePane?>(null) }
@@ -140,17 +139,11 @@ fun RemoteButtonsSettingsContent(
     var focusTarget by remember { mutableStateOf<String?>(null) }
     // Set when a button sent Nuvio to the background while it was listening (Android used it first).
     var escapedPurpose by remember { mutableStateOf<GuideCapturePurpose?>(null) }
-    // Set when the user went to Android settings to turn the helper on.
-    var waitingForHelper by remember { mutableStateOf<GuideCapturePurpose?>(null) }
-    var helperFromPrompt by remember { mutableStateOf(false) }
-    var promptPurpose by remember { mutableStateOf<GuideCapturePurpose?>(null) }
-    var helperNote by remember { mutableStateOf<String?>(null) }
 
     val listState = rememberLazyListState()
     val firstFocus = initialFocusRequester ?: remember { FocusRequester() }
     val findFocus = remember { FocusRequester() }
     val addFocus = remember { FocusRequester() }
-    val helperFocus = remember { FocusRequester() }
     val checkFocus = remember { FocusRequester() }
     val resetFocus = remember { FocusRequester() }
     val cellFocus = remember { mutableMapOf<String, FocusRequester>() }
@@ -206,8 +199,7 @@ fun RemoteButtonsSettingsContent(
         if (was == GuidePane.FIND_CONFIRM) focusTarget = "find"
         if (was == GuidePane.CHECK) focusTarget = "check"
         if (was == GuidePane.RESET) focusTarget = "reset"
-        if (was == GuidePane.APP_HELPER) focusTarget = if (helperFromPrompt) "add" else "helper"
-        pane = null; draft = null; renameTarget = null; pendingFound = null; helperNote = null
+        pane = null; draft = null; renameTarget = null; pendingFound = null
     }
     fun saveDraft() {
         val editing = draft ?: return
@@ -279,7 +271,6 @@ fun RemoteButtonsSettingsContent(
         capture = RemoteButtonCapture(
             onCaptured = { button ->
                 capture = null; capturePurpose = null; captureAction = null
-                helperNote = null
                 when (purpose) {
                     GuideCapturePurpose.FIND -> {
                         if (buttons.any { it.canonical() == button.canonical() }) {
@@ -336,7 +327,7 @@ fun RemoteButtonsSettingsContent(
             onCancelled = {
                 capture = null; capturePurpose = null; captureAction = null
                 if (purpose == GuideCapturePurpose.FIND || purpose == GuideCapturePurpose.ADD) {
-                    pane = null; helperNote = null
+                    pane = null
                     focusTarget = if (purpose == GuideCapturePurpose.FIND) "find" else "add"
                 }
             },
@@ -350,20 +341,6 @@ fun RemoteButtonsSettingsContent(
     fun handleKey(event: KeyEvent): Boolean =
         router?.consumeDrained(event.nativeKeyEvent) == true || capture?.dispatch(event.nativeKeyEvent) == true
 
-    fun openHelper(fromPrompt: Boolean) {
-        helperFromPrompt = fromPrompt
-        helperNote = null
-        pane = GuidePane.APP_HELPER
-    }
-    fun goToAndroidSettings() {
-        // Coming back with the helper on carries on where the user was: listening for that button.
-        waitingForHelper = if (helperFromPrompt) promptPurpose ?: GuideCapturePurpose.ADD else null
-        if (!AppButtons.openAccessibilitySettings(context)) {
-            waitingForHelper = null
-            helperNote = context.getString(R.string.app_buttons_no_settings)
-        }
-    }
-
     // Arrows, OK and Back keep working normally in this screen: changed buttons only apply elsewhere.
     DisposableEffect(router) {
         val suspension = router?.suspendRemapping()
@@ -371,12 +348,7 @@ fun RemoteButtonsSettingsContent(
     }
     DisposableEffect(capture, router) {
         val owned = capture
-        // With the helper on, app buttons come straight here while we listen.
-        if (owned != null) AppButtons.listener = { event -> owned.dispatch(event) }
-        onDispose {
-            if (owned != null && AppButtons.listener != null) AppButtons.listener = null
-            owned?.close(router)
-        }
+        onDispose { owned?.close(router) }
     }
     DisposableEffect(lifecycle, capture) {
         val owned = capture
@@ -396,24 +368,9 @@ fun RemoteButtonsSettingsContent(
         onDispose { lifecycle.removeObserver(observer) }
     }
     fun handleResume() {
-        val waiting = waitingForHelper
-        val escaped = escapedPurpose
-        waitingForHelper = null
+        // A button the TV used before Nuvio could see it (app buttons like Netflix): it stays as it is.
+        if (escapedPurpose != null) status = context.getString(R.string.app_buttons_tv_keeps)
         escapedPurpose = null
-        when {
-            waiting != null && AppButtons.isOn(context) -> {
-                // Back from Android settings with the helper on: listen for the button again.
-                pane = null
-                startCapture(waiting)
-                helperNote = context.getString(R.string.app_buttons_ready)
-            }
-            waiting != null -> helperNote = context.getString(R.string.app_buttons_still_off)
-            escaped != null && helperAvailable && !AppButtons.isOn(context) -> {
-                promptPurpose = escaped
-                openHelper(fromPrompt = true)
-            }
-            escaped != null -> status = context.getString(R.string.app_buttons_tv_keeps)
-        }
     }
     val onResume by rememberUpdatedState(::handleResume)
     DisposableEffect(lifecycle) {
@@ -428,7 +385,6 @@ fun RemoteButtonsSettingsContent(
         val requester = when (target) {
             "find" -> findFocus
             "add" -> addFocus
-            "helper" -> helperFocus
             "check" -> checkFocus
             "reset" -> resetFocus
             else -> cellRequester(target)
@@ -480,16 +436,18 @@ fun RemoteButtonsSettingsContent(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     GuideRow(stringResource(R.string.remote_guide_find_button), { startCapture(GuideCapturePurpose.FIND) },
                         Modifier.weight(1f).focusRequester(findFocus).testTag("remote_find_button"),
-                        enabled = !state.loading && !busy && capture == null, leadingIcon = Icons.Default.Search)
+                        enabled = !state.loading && !busy && capture == null, leadingIcon = Icons.Default.Search,
+                        boxColor = remoteBoxColor(), focusColor = remoteFocusColor())
                     GuideRow(stringResource(R.string.remote_buttons_add_title), { startCapture(GuideCapturePurpose.ADD) },
                         Modifier.weight(1f).focusRequester(addFocus).testTag("remote_add_button"),
-                        enabled = !state.loading && !busy && capture == null, leadingIcon = Icons.Default.Add)
+                        enabled = !state.loading && !busy && capture == null, leadingIcon = Icons.Default.Add,
+                        boxColor = remoteBoxColor(), focusColor = remoteFocusColor())
                 }
             }
             item(key = "status") {
                 val message = visibleError ?: status ?: if (state.loading) stringResource(R.string.remote_guide_wait) else null
                 if (message != null || state.canUndo) Row(
-                    Modifier.fillMaxWidth().background(NuvioTheme.colors.BackgroundCard, NuvioTheme.shapes.badge)
+                    Modifier.fillMaxWidth().background(remoteBoxColor(), NuvioTheme.shapes.badge)
                         .padding(horizontal = NuvioTheme.spacing.md, vertical = NuvioTheme.spacing.xs),
                     horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
                     verticalAlignment = Alignment.CenterVertically
@@ -500,7 +458,7 @@ fun RemoteButtonsSettingsContent(
                     if (state.canUndo) GuideRow(stringResource(R.string.remote_guide_undo), {
                         perform(context.getString(R.string.remote_guide_undone)) { store.undo() }
                     }, Modifier.widthIn(max = 230.dp).testTag("remote_undo"), enabled = !busy && capture == null,
-                        style = GuideRowStyle.QUIET, leadingIcon = Icons.Default.Undo)
+                        style = GuideRowStyle.QUIET, leadingIcon = Icons.Default.Undo, focusColor = remoteCellFocusColor())
                 }
             }
             item(key = "columns") {
@@ -535,14 +493,6 @@ fun RemoteButtonsSettingsContent(
             }
             item(key = "more") {
                 SettingsGroupCard(title = stringResource(R.string.remote_buttons_more)) {
-                    if (helperAvailable) SettingsActionRow(
-                        title = stringResource(R.string.app_buttons_row_title),
-                        subtitle = stringResource(R.string.app_buttons_row_subtitle),
-                        value = stringResource(if (helperRunning || AppButtons.isOn(context)) R.string.remote_value_on else R.string.remote_value_off),
-                        leadingIcon = Icons.Default.SettingsRemote,
-                        onClick = { openHelper(fromPrompt = false) },
-                        modifier = Modifier.focusRequester(helperFocus).testTag("remote_app_buttons")
-                    )
                     SettingsActionRow(
                         title = stringResource(R.string.remote_guide_check_buttons),
                         subtitle = null,
@@ -569,24 +519,15 @@ fun RemoteButtonsSettingsContent(
             footer = { GuideRow(stringResource(R.string.remote_guide_cancel), ::closePane,
                 Modifier.testTag("remote_add_cancel"), style = GuideRowStyle.QUIET) }) {
             ListeningReadout(stringResource(R.string.remote_guide_add_prompt),
-                helperNote ?: stringResource(if (captureTimedOut) R.string.remote_guide_add_still_listening else R.string.remote_guide_add_hint))
+                stringResource(if (captureTimedOut) R.string.remote_guide_add_still_listening else R.string.remote_guide_add_hint))
             if (status != null && capture != null) GuideText(status!!, secondary = true)
         }
         GuidePane.FIND -> GuideSheet(stringResource(R.string.remote_guide_find_button), ::closePane, ::handleKey,
             footer = { GuideRow(stringResource(R.string.remote_guide_cancel), ::closePane,
                 Modifier.testTag("remote_find_cancel"), style = GuideRowStyle.QUIET) }) {
             ListeningReadout(stringResource(R.string.remote_guide_find_prompt),
-                helperNote ?: stringResource(if (captureTimedOut) R.string.remote_guide_find_waiting else R.string.remote_guide_find_safe))
+                stringResource(if (captureTimedOut) R.string.remote_guide_find_waiting else R.string.remote_guide_find_safe))
         }
-        GuidePane.APP_HELPER -> AppButtonsHelperSheet(
-            fromPrompt = helperFromPrompt,
-            on = helperRunning || AppButtons.isOn(context),
-            note = helperNote,
-            onOpenSettings = ::goToAndroidSettings,
-            onOpenAppInfo = { AppButtons.openAppInfo(context) },
-            onDismiss = ::closePane,
-            onKey = ::handleKey
-        )
         else -> RemoteGuideOverlays(
             pane = pane, screen = draft?.screen ?: screen, press = draft?.press ?: RemotePress.ONCE,
             selected = renameTarget ?: draft?.button ?: buttons.first(),
@@ -663,8 +604,8 @@ private fun RemoteScreenTab(label: String, selected: Boolean, onSelect: () -> Un
         onClick = onSelect,
         modifier = modifier.onFocusChanged { if (it.isFocused) onSelect() },
         colors = CardDefaults.colors(
-            containerColor = if (selected) NuvioTheme.colors.SurfaceVariant else NuvioTheme.colors.BackgroundCard,
-            focusedContainerColor = NuvioTheme.colors.FocusBackground
+            containerColor = if (selected) remoteFocusColor() else remoteBoxColor(),
+            focusedContainerColor = remoteFocusColor()
         ),
         shape = CardDefaults.shape(shape),
         border = CardDefaults.border(
@@ -680,10 +621,25 @@ private fun RemoteScreenTab(label: String, selected: Boolean, onSelect: () -> Un
     }
 }
 
+/** The same tones as the other settings sections: the group card colour and the settings focus fill. */
+@Composable
+private fun remoteBoxColor(): Color =
+    if (isFlatSettingsStyle()) NuvioTheme.colors.BackgroundCard.copy(alpha = 0.55f) else NuvioTheme.colors.BackgroundCard
+
+/** A highlighted box on its own (tabs, Find, Add). Classic settings show focus with the ring only. */
+@Composable
+private fun remoteFocusColor(): Color =
+    if (isFlatSettingsStyle()) settingsFocusFillColor().compositeOver(remoteBoxColor()) else remoteBoxColor()
+
+/** A highlighted spot inside a box that is already drawn (a button's cells, Undo). */
+@Composable
+private fun remoteCellFocusColor(): Color =
+    if (isFlatSettingsStyle()) settingsFocusFillColor() else Color.Transparent
+
 @Composable
 private fun ButtonRow(name: String, detail: String?, cells: @Composable RowScope.() -> Unit) {
     Row(
-        Modifier.fillMaxWidth().background(NuvioTheme.colors.BackgroundCard, settingsRowShape())
+        Modifier.fillMaxWidth().background(remoteBoxColor(), settingsRowShape())
             .padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -715,7 +671,7 @@ private fun PressCell(text: String, changed: Boolean, fixed: Boolean, onClick: (
         modifier = modifier,
         colors = CardDefaults.colors(
             containerColor = Color.Transparent,
-            focusedContainerColor = NuvioTheme.colors.FocusBackground
+            focusedContainerColor = remoteCellFocusColor()
         ),
         shape = CardDefaults.shape(shape),
         border = CardDefaults.border(
@@ -740,44 +696,6 @@ private fun Tag(text: String, strong: Boolean = false) {
             .padding(horizontal = 8.dp, vertical = 2.dp),
         color = if (strong) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextSecondary,
         style = MaterialTheme.typography.labelSmall, maxLines = 1)
-}
-
-@Composable
-private fun AppButtonsHelperSheet(
-    fromPrompt: Boolean,
-    on: Boolean,
-    note: String?,
-    onOpenSettings: () -> Unit,
-    onOpenAppInfo: () -> Unit,
-    onDismiss: () -> Unit,
-    onKey: (KeyEvent) -> Boolean
-) {
-    val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(70); runCatching { first.requestFocus() } }
-    GuideSheet(
-        stringResource(if (fromPrompt) R.string.app_buttons_prompt_title else R.string.app_buttons_manage_title),
-        onDismiss, onKey, width = 640.dp,
-        footer = {
-            GuideRow(stringResource(R.string.app_buttons_open_settings), onOpenSettings,
-                Modifier.focusRequester(first).testTag("app_buttons_open_settings"), style = GuideRowStyle.PRIMARY)
-            if (!on && AppButtons.needsRestrictedSettingsStep()) GuideRow(stringResource(R.string.app_buttons_open_app_info), onOpenAppInfo,
-                Modifier.testTag("app_buttons_app_info"))
-            GuideRow(stringResource(if (fromPrompt) R.string.app_buttons_not_now else R.string.remote_guide_done), onDismiss,
-                style = GuideRowStyle.QUIET)
-        }
-    ) {
-        GuideText(stringResource(if (fromPrompt) R.string.app_buttons_prompt_message else R.string.app_buttons_manage_message))
-        GuideText(stringResource(if (on) R.string.app_buttons_status_on else R.string.app_buttons_status_off), secondary = true)
-        if (on) GuideText(stringResource(R.string.app_buttons_turn_off), secondary = true)
-        else {
-            GuideText(stringResource(R.string.app_buttons_step_1))
-            GuideText(stringResource(R.string.app_buttons_step_2))
-            GuideText(stringResource(R.string.app_buttons_step_3))
-            if (AppButtons.needsRestrictedSettingsStep()) GuideText(stringResource(R.string.app_buttons_restricted_hint), secondary = true)
-        }
-        GuideText(stringResource(R.string.app_buttons_privacy), secondary = true)
-        if (note != null) GuideReadout(stringResource(R.string.app_buttons_manage_title), note)
-    }
 }
 
 internal fun Context.remoteActivity(): Activity? {

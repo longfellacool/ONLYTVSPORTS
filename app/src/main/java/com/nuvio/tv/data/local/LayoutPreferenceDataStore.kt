@@ -19,6 +19,7 @@ import com.nuvio.tv.core.sync.withLocalServerKeys
 import com.nuvio.tv.core.sync.isLocalOnlyHomeKey
 import com.nuvio.tv.data.mediaserver.ServerCatalog
 import com.nuvio.tv.domain.model.Addon
+import com.nuvio.tv.domain.model.CalendarViewMode
 import com.nuvio.tv.domain.model.CardDepthStyle
 import com.nuvio.tv.domain.model.CardDepthSurface
 import com.nuvio.tv.domain.model.Collection
@@ -84,6 +85,7 @@ class LayoutPreferenceDataStore @Inject constructor(
     private val modernLandscapePostersEnabledKey = booleanPreferencesKey("modern_landscape_posters_enabled")
     private val heroSectionEnabledKey = booleanPreferencesKey("hero_section_enabled")
     private val posterLabelsEnabledKey = booleanPreferencesKey("poster_labels_enabled")
+    private val modernPosterLabelsEnabledKey = booleanPreferencesKey("modern_poster_labels_enabled")
     private val catalogAddonNameEnabledKey = booleanPreferencesKey("catalog_addon_name_enabled")
     private val catalogTypeSuffixEnabledKey = booleanPreferencesKey("catalog_type_suffix_enabled")
     private val classicFocusGradientEnabledKey = booleanPreferencesKey("classic_focus_gradient_enabled")
@@ -118,7 +120,11 @@ class LayoutPreferenceDataStore @Inject constructor(
     private val useEpisodeThumbnailsInCwKey = booleanPreferencesKey("use_episode_thumbnails_in_cw")
     private val continueWatchingEnabledKey = booleanPreferencesKey("continue_watching_enabled")
     private val continueWatchingCardStyleKey = stringPreferencesKey("continue_watching_card_style")
+    private val calendarViewModeKey = stringPreferencesKey("calendar_view_mode")
     private val showUnairedNextUpKey = booleanPreferencesKey("show_unaired_next_up")
+    private val showPremieresInCwKey = booleanPreferencesKey("show_premieres_in_cw")
+    private val showLibraryBadgeKey = booleanPreferencesKey("show_library_badge")
+    private val hideCalendarKey = booleanPreferencesKey("hide_calendar")
     private val nextUpFromFurthestEpisodeKey = booleanPreferencesKey("next_up_from_furthest_episode")
     private val blurContinueWatchingNextUpKey = booleanPreferencesKey("blur_continue_watching_next_up")
     private val continueWatchingSortModeKey = stringPreferencesKey("continue_watching_sort_mode")
@@ -181,6 +187,12 @@ class LayoutPreferenceDataStore @Inject constructor(
         } catch (e: IllegalArgumentException) {
             ContinueWatchingCardStyle.CARD
         }
+    }
+
+    val calendarViewMode: Flow<CalendarViewMode> = profileFlow { prefs ->
+        prefs[calendarViewModeKey]
+            ?.let { stored -> CalendarViewMode.entries.firstOrNull { it.name == stored } }
+            ?: CalendarViewMode.MONTH
     }
 
     val hasChosenLayout: Flow<Boolean> = profileFlow { prefs ->
@@ -273,6 +285,10 @@ class LayoutPreferenceDataStore @Inject constructor(
 
     val posterLabelsEnabled: Flow<Boolean> = profileFlow { prefs ->
         prefs[posterLabelsEnabledKey] ?: true
+    }
+
+    val modernPosterLabelsEnabled: Flow<Boolean> = profileFlow { prefs ->
+        prefs[modernPosterLabelsEnabledKey] ?: false
     }
 
     val catalogAddonNameEnabled: Flow<Boolean> = profileFlow { prefs ->
@@ -398,6 +414,18 @@ class LayoutPreferenceDataStore @Inject constructor(
 
     val showUnairedNextUp: Flow<Boolean> = profileFlow { prefs ->
         prefs[showUnairedNextUpKey] ?: true
+    }
+
+    val showPremieresInCw: Flow<Boolean> = profileFlow { prefs ->
+        prefs[showPremieresInCwKey] ?: true
+    }
+
+    val showLibraryBadge: Flow<Boolean> = profileFlow { prefs ->
+        prefs[showLibraryBadgeKey] ?: true
+    }
+
+    val hideCalendar: Flow<Boolean> = profileFlow { prefs ->
+        prefs[hideCalendarKey] ?: false
     }
 
     val nextUpFromFurthestEpisode: StateFlow<Boolean> = profileFlow { prefs ->
@@ -631,6 +659,12 @@ class LayoutPreferenceDataStore @Inject constructor(
         }
     }
 
+    suspend fun setModernPosterLabelsEnabled(enabled: Boolean) {
+        store().edit { prefs ->
+            prefs[modernPosterLabelsEnabledKey] = enabled
+        }
+    }
+
     suspend fun setCatalogAddonNameEnabled(enabled: Boolean) {
         store().edit { prefs ->
             prefs[catalogAddonNameEnabledKey] = enabled
@@ -836,9 +870,33 @@ class LayoutPreferenceDataStore @Inject constructor(
         }
     }
 
+    suspend fun setCalendarViewMode(mode: CalendarViewMode) {
+        store().edit { prefs ->
+            prefs[calendarViewModeKey] = mode.name
+        }
+    }
+
     suspend fun setShowUnairedNextUp(enabled: Boolean) {
         store().edit { prefs ->
             prefs[showUnairedNextUpKey] = enabled
+        }
+    }
+
+    suspend fun setShowPremieresInCw(enabled: Boolean) {
+        store().edit { prefs ->
+            prefs[showPremieresInCwKey] = enabled
+        }
+    }
+
+    suspend fun setShowLibraryBadge(enabled: Boolean) {
+        store().edit { prefs ->
+            prefs[showLibraryBadgeKey] = enabled
+        }
+    }
+
+    suspend fun setHideCalendar(hidden: Boolean) {
+        store().edit { prefs ->
+            prefs[hideCalendarKey] = hidden
         }
     }
 

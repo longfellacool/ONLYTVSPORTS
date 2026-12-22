@@ -8,6 +8,7 @@ import com.nuvio.tv.livetv.sync.CloudPreferencePatch
 import com.nuvio.tv.livetv.sync.DeviceSettingsBackup
 import com.nuvio.tv.livetv.sync.PlaybackSettingsBackup
 import com.nuvio.tv.livetv.sync.SyncParts
+import com.nuvio.tv.settings.sharing.SharingPolicy
 import com.nuvio.vpn.android.VpnBackup
 import io.mockk.Runs
 import io.mockk.every
@@ -34,6 +35,7 @@ class RecordingOptimizationPreferencesTest {
         val context = mockk<Context>(relaxed = true) {
             every { applicationContext } returns this
             every { filesDir } returns directory
+            every { getExternalFilesDir(null) } returns null
         }
         val profileManager = mockk<ProfileManager> {
             every { activeProfileId } returns MutableStateFlow(1)
@@ -43,10 +45,11 @@ class RecordingOptimizationPreferencesTest {
             every { exportDeviceSettings() } answers { JSONObject() }
         }
         preferences = LiveTvPreferences(context, profileManager, mockk(relaxed = true), playback,
-            mockk(relaxed = true), mockk(relaxed = true))
+            mockk(relaxed = true), mockk(relaxed = true), sharingNative = io.mockk.mockk(relaxed = true))
         mockkStatic(VpnBackup::class)
         every { VpnBackup.prepareExport(any<Context>(), null) } returns "{\"version\":1,\"profiles\":[]}"
         every { VpnBackup.restoreSetup(any<Context>(), any<String>()) } just Runs
+        SharingPolicy.install(null) { true }
     }
 
     @After fun cleanup() {
