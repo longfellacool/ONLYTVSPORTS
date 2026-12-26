@@ -263,7 +263,9 @@ private fun PlaybackNavHost(
             val isAutoPlayNav = initialState.arguments
                 ?.getString("autoPlayNav")
                 ?.toBooleanStrictOrNull() == true
-            if (isPlayerToStream(from, to) && isAutoPlayNav) {
+            if ((isPlayerToStream(from, to) && isAutoPlayNav) || from.startsWith("player/")) {
+                // Leaving the player: the page comes straight back. Fading over the video's
+                // surface (which can't fade) showed a black flash for a moment on TVs.
                 EnterTransition.None
             } else {
                 fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.medium))
@@ -275,7 +277,8 @@ private fun PlaybackNavHost(
             val isAutoPlayNav = initialState.arguments
                 ?.getString("autoPlayNav")
                 ?.toBooleanStrictOrNull() == true
-            if (isPlayerToStream(from, to) && isAutoPlayNav) {
+            if ((isPlayerToStream(from, to) && isAutoPlayNav) || from.startsWith("player/")) {
+                // Leaving the player: no fade (see popEnterTransition).
                 ExitTransition.None
             } else {
                 fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.medium))
